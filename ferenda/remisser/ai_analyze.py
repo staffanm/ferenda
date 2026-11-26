@@ -264,6 +264,13 @@ def _load_analysed():
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def _canonical_arende(arende):
+    """The ärende's canonical basefile from its stored record (``sou/2026:14``
+    rather than its on-disk directory slug ``sou/2026-14``), so an index entry
+    and a ``.ann`` directory name never duplicate the same ärende."""
+    return compress.read_json(layout.remisser_arende(arende))["basefile"]
+
+
 def mark_analysed(arende, today=None):
     """Record that ai-analyze has run over `arende`, in the index `updatable`
     reads.
@@ -279,7 +286,7 @@ def mark_analysed(arende, today=None):
     would dirty ~2,300 files on every pass, each rewritten only to restamp its
     date."""
     index = _load_analysed()
-    index[arende] = (today or date.today()).isoformat()
+    index[_canonical_arende(arende)] = (today or date.today()).isoformat()
     layout.REMISSER_ANALYSED.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(layout.REMISSER_ANALYSED,
                  json.dumps(index, ensure_ascii=False, indent=1, sort_keys=True))
@@ -292,12 +299,13 @@ def analysed_arenden():
     The union is deliberate. The index is the reliable record going forward, but
     layers written before it existed are equally good evidence that the ärende
     was analysed -- reading both means the feature works retroactively instead of
-    forgetting everything analysed to date. A layer's path pins the ärende
-    exactly: `relpath` slugs an answer to `<typ>/<ident-slug>/<org>`, one segment
-    per level whatever the identifier looked like."""
-    return sorted(set(_load_analysed())
-                  | {"%s/%s" % (p.parent.parent.name, p.parent.name)
-                     for p in annstore.tree("remisser").rglob("*.ann")})
+    forgetting everything analysed to date. Both sides resolve through the stored
+    ärende record's canonical `basefile` so an index entry (`sou/2024:29`) and a
+    slugified layer directory (`sou/2024-29`) collapse to one entry."""
+    raw = (set(_load_analysed())
+           | {"%s/%s" % (p.parent.parent.name, p.parent.name)
+              for p in annstore.tree("remisser").rglob("*.ann")})
+    return sorted({_canonical_arende(a) for a in raw})
 
 
 def updatable(today=None):

@@ -560,25 +560,25 @@ def analysed(tmp_path, monkeypatch):
 
 def test_updatable_takes_the_analysed_arenden_still_open(analysed):
     assert ai_analyze.updatable(today=date(2026, 8, 5)) == [
-        "sou/2026-10", "sou/2026-12"]
+        "sou/2026:10", "sou/2026:12"]
 
 
 def test_updatable_drops_an_arende_once_the_grace_has_passed(analysed):
     """Past deadline + grace no answer is coming, so re-running would spend the
     LLM to rewrite what it already wrote."""
-    assert "sou/2026-10" in ai_analyze.updatable(today=date(2026, 8, 22))
-    assert "sou/2026-10" not in ai_analyze.updatable(today=date(2026, 8, 23))
+    assert "sou/2026:10" in ai_analyze.updatable(today=date(2026, 8, 22))
+    assert "sou/2026:10" not in ai_analyze.updatable(today=date(2026, 8, 23))
 
 
 def test_updatable_ignores_an_arende_never_analysed(analysed):
     """--update refreshes a decision already taken; it does not decide which
     ärenden are worth analysing."""
-    assert "sou/2026-13" not in ai_analyze.updatable(today=date(2026, 8, 5))
+    assert "sou/2026:13" not in ai_analyze.updatable(today=date(2026, 8, 5))
 
 
 def test_analysed_arenden_reads_the_store_layout(analysed):
     assert ai_analyze.analysed_arenden() == [
-        "sou/2026-10", "sou/2026-11", "sou/2026-12"]
+        "sou/2026:10", "sou/2026:11", "sou/2026:12"]
 
 
 def test_an_arende_analysed_with_no_answers_is_still_tracked(tmp_path, monkeypatch):
@@ -596,11 +596,14 @@ def test_an_arende_analysed_with_no_answers_is_still_tracked(tmp_path, monkeypat
     assert ai_analyze.answers("sou/2026-30") == []      # nothing fetched yet
     assert ai_analyze.analysed_arenden() == []          # and nothing tracked
     ai_analyze.mark_analysed("sou/2026-30")
-    assert ai_analyze.analysed_arenden() == ["sou/2026-30"]
-    assert ai_analyze.updatable(today=date(2026, 8, 5)) == ["sou/2026-30"]
+    assert ai_analyze.analysed_arenden() == ["sou/2026:30"]
+    assert ai_analyze.updatable(today=date(2026, 8, 5)) == ["sou/2026:30"]
 
 
 def test_a_marked_arende_is_counted_once_alongside_its_layers(tmp_path, monkeypatch):
+    """An index entry (`sou/2026:30`, from `--matching`) and a slugified layer
+    directory (`sou/2026-30/a.ann`) refer to the same ärende and must collapse
+    to one canonical entry."""
     monkeypatch.setattr(layout, "DOWNLOADED", tmp_path / "downloaded")
     monkeypatch.setattr(layout, "REMISSER_DOWNLOADED",
                         tmp_path / "downloaded" / "remisser")
@@ -609,8 +612,9 @@ def test_a_marked_arende_is_counted_once_alongside_its_layers(tmp_path, monkeypa
     monkeypatch.setattr(annstore, "ROOT", tmp_path / "ann")
     _arende_record(tmp_path, "sou/2026:30", "2026-08-01")
     _layer("sou/2026:30/a")
-    ai_analyze.mark_analysed("sou/2026-30")
-    assert ai_analyze.analysed_arenden() == ["sou/2026-30"]
+    ai_analyze.mark_analysed("sou/2026:30")
+    assert ai_analyze.analysed_arenden() == ["sou/2026:30"]
+    assert ai_analyze.updatable(today=date(2026, 8, 5)) == ["sou/2026:30"]
 
 
 def test_answers_rejects_a_basefile_that_names_nothing(tmp_path, monkeypatch):
@@ -657,11 +661,12 @@ def test_the_index_round_trips_every_arende_shape(tmp_path, monkeypatch):
     for bf in ("sou/2026:14", "pm/LI2026/01339", "lr/2026/en-ny-ordning"):
         _arende_record(tmp_path, bf, "2026-08-01")
     marked = ["sou/2026-14", "pm/LI2026/01339", "lr/2026/en-ny-ordning"]
+    expected = sorted(["sou/2026:14", "pm/LI2026/01339", "lr/2026/en-ny-ordning"])
     for bf in marked:
         ai_analyze.mark_analysed(bf, today=date(2026, 8, 5))
-    assert ai_analyze.analysed_arenden() == sorted(marked)
+    assert ai_analyze.analysed_arenden() == expected
     # and every one of them resolves to a readable record, so updatable() works
-    assert ai_analyze.updatable(today=date(2026, 8, 5)) == sorted(marked)
+    assert ai_analyze.updatable(today=date(2026, 8, 5)) == expected
 
 
 def test_marking_twice_updates_rather_than_duplicates(tmp_path, monkeypatch):
@@ -673,10 +678,10 @@ def test_marking_twice_updates_rather_than_duplicates(tmp_path, monkeypatch):
     monkeypatch.setattr(annstore, "ROOT", tmp_path / "ann")
     _arende_record(tmp_path, "sou/2026:14", "2026-08-01")
     ai_analyze.mark_analysed("sou/2026-14", today=date(2026, 8, 1))
-    ai_analyze.mark_analysed("sou/2026-14", today=date(2026, 8, 5))
-    assert ai_analyze.analysed_arenden() == ["sou/2026-14"]
+    ai_analyze.mark_analysed("sou/2026:14", today=date(2026, 8, 5))
+    assert ai_analyze.analysed_arenden() == ["sou/2026:14"]
     assert json.loads(layout.REMISSER_ANALYSED.read_text()) == {
-        "sou/2026-14": "2026-08-05"}
+        "sou/2026:14": "2026-08-05"}
 
 
 # ---- the length floor's own measurement -------------------------------------
