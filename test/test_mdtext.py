@@ -245,3 +245,23 @@ def test_a_convention_article_reads_in_swedish():
                    {"language": "sv", "text": ["1. Var och en skall …"]}]}]}
     assert mdtext.node_markdown(article) == (
         "## Artikel 6 - Rätt till en rättvis rättegång\n\n1. Var och en skall …")
+
+
+def test_punkt_markdown_respects_list_kind():
+    """Issue #116: strecksats items render as bullet items even though they
+    carry positional digit ordinals; letter/numbered items keep their markers;
+    nodes without `kind` fall back to the digit rule."""
+    stycke = {"type": "stycke", "text": ["Detta gäller"], "children": [
+        {"type": "punkt", "kind": "numrerad", "ordinal": "1", "text": ["första"]},
+        {"type": "punkt", "kind": "bokstav", "ordinal": "a", "text": ["underpunkt"]},
+        {"type": "punkt", "kind": "strecksats", "ordinal": "1", "text": ["strecksats"]},
+        {"type": "punkt", "ordinal": "2", "text": ["äldre artefakt"]},
+    ]}
+    assert mdtext.node_markdown(stycke) == (
+        "Detta gäller\n\n"
+        "1. första\n\n"
+        "- a) underpunkt\n\n"
+        "- strecksats\n\n"
+        "2. äldre artefakt"
+    )
+

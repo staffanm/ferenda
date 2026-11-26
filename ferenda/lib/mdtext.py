@@ -199,8 +199,15 @@ def _block(n, depth, out):
         _walk(children, depth, out)
         return
     if t == "punkt":
+        kind = n.get("kind")
         ordinal = str(n.get("ordinal") or "")
-        if ordinal.isdigit():
+        if kind in ("strecksats", "omarkerad"):
+            out.append("- " + body)
+        elif kind in ("bokstav", "romersk") and ordinal:
+            out.append("- %s) %s" % (ordinal, body))
+        elif kind in ("numrerad", "versal") and ordinal:
+            out.append("%s. %s" % (ordinal, body))
+        elif ordinal.isdigit():
             out.append("%s. %s" % (ordinal, body))
         elif ordinal:
             out.append("- %s) %s" % (ordinal, body))

@@ -830,8 +830,11 @@ def flatten_list(lista, pairs, proj, frag, live=True, mode=None):
         text = util.normalize_space(item.text)
         terms = BEGREPP_RULES.defined_terms(text, mode, "listelement") if mode else []
         # an entry of a list without markers is counted for its id, but the
-        # page shows no marker the source does not print
-        out.append({"type": "punkt", "id": item_id,
+        # page shows no marker the source does not print. `kind` preserves the
+        # source list kind ("numrerad", "bokstav", "romersk", "versal",
+        # "strecksats", "omarkerad") so renderers and API readers can tell a
+        # dash item's positional ordinal from a statute's own numbering (#116).
+        out.append({"type": "punkt", "id": item_id, "kind": lista.kind,
                     "ordinal": None if lista.kind == "omarkerad" else item.ordinal,
                     "text": proj.inline(text, eff, live, subject_terms=terms)})
         submode = None if terms else mode

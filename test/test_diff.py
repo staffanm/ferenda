@@ -163,3 +163,24 @@ def test_eurlex_vocabulary_flattens_and_diffs():
     html, changed = diff_html(old, new)
     assert changed == 1
     assert "<del>anmält</del>" in html and "<ins>certifierat</ins>" in html
+
+
+def test_strecksats_diff_does_not_shift_unchanged_items():
+    """Issue #116: inserting a dash item above unchanged dash items shifts
+    their positional ordinals ("1" -> "2"), so keying strecksats on "–" keeps
+    unchanged items out of the diff."""
+    old = {"structure": [
+        {"type": "punkt", "id": "P1S1N1", "kind": "strecksats", "ordinal": "1",
+         "text": ["ett industriområde,"]},
+    ]}
+    new = {"structure": [
+        {"type": "punkt", "id": "P1S1N1", "kind": "strecksats", "ordinal": "1",
+         "text": ["en flygplats,"]},
+        {"type": "punkt", "id": "P1S1N2", "kind": "strecksats", "ordinal": "2",
+         "text": ["ett industriområde,"]},
+    ]}
+    assert [b["marker"] for b in blocks(new["structure"])] == ["–", "–"]
+    html, changed = diff_html(old, new)
+    assert changed == 1
+    assert "flygplats" in html
+

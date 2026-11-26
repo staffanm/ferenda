@@ -601,3 +601,40 @@ def test_the_letter_count_follows_the_swedish_alphabet():
     assert count("bokstav", "ö") < count("bokstav", "aa")
     assert count("numrerad", "1") < count("numrerad", "1 b") < count("numrerad", "2")
     assert count("romersk", "iii") < count("romersk", "iv")
+
+
+def test_punkt_carries_list_kind_and_renders_source_markers():
+    """Issue #116: strecksats items keep their positional id/ordinal but record
+    `kind: "strecksats"`, so HTML renders "–" rather than "1.", and letter
+    items render "a)" rather than bare "a". Old nodes without `kind` keep the
+    existing digit fallback."""
+    src = (
+        "1 § I detta kapitel finns bestämmelser om\n\n"
+        "1. ett ärende som avser\n\n"
+        "a) om åtgärden innebär att anlägga\n\n"
+        "- ett industriområde,\n\n"
+        "- ett köpcentrum.\n"
+    )
+    reader = TextReader(src)
+    reader.autostrip = True
+    doc = assemble(Tokenizer(reader, BASEFILE))
+    stycke = to_normalform(doc, BASEFILE)["structure"][0]["children"][0]
+    punkter = [(c["id"], c["kind"], c["ordinal"]) for c in stycke["children"]]
+    assert punkter == [
+        ("P1S1N1", "numrerad", "1"),
+        ("P1S1N1Na", "bokstav", "a"),
+        ("P1S1N1NaN1", "strecksats", "1"),
+        ("P1S1N1NaN2", "strecksats", "2"),
+    ]
+    html = page.render_node(stycke, page.Site(None, set()), BASEFILE,
+                            page.Toc(), _NoContext())
+    assert re.findall(r'<span class="num">([^<]+)</span>', html) == [
+        "1 §", "1.", "a)", "–", "–"]
+
+    # backward compatibility: a legacy punkt without `kind` still gets "."
+    legacy = {"type": "punkt", "id": "P1S1N1", "ordinal": "1",
+              "text": ["gammal punkt"]}
+    legacy_html = page.render_node(legacy, page.Site(None, set()), BASEFILE,
+                                   page.Toc(), _NoContext())
+    assert '<span class="num">1.</span>' in legacy_html
+

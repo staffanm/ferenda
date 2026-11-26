@@ -1935,11 +1935,22 @@ def render_node(node, site, doc_uri, toc, rail, drop_marker=False):
         # first stycke no longer repeats it inline; sub-stycken/punkter keep theirs
         marker = None if drop_marker else (node.get("beteckning") or node.get("ordinal"))
         is_listitem = t in ("punkt", "listelement")
-        # a numbered list item carries the source's trailing dot ("1." not "1")
-        # and hangs its marker in a gutter column (CSS), so it needs no inline
-        # separator space; an inline stycke/moment marker keeps its trailing space
-        if marker and is_listitem and str(marker).isdigit():
-            marker = "%s." % marker
+        # a list item hangs its marker in a gutter column (CSS), so it needs no
+        # inline separator space; an inline stycke/moment marker keeps its
+        # trailing space. `kind` (SFS lists, #116) picks the source's own
+        # marker shape; artifacts without `kind` fall back to the digit rule.
+        if is_listitem:
+            kind = node.get("kind")
+            if kind == "strecksats":
+                marker = "–"
+            elif kind == "omarkerad":
+                marker = None
+            elif marker and kind in ("bokstav", "romersk"):
+                marker = "%s)" % marker
+            elif marker and kind in ("numrerad", "versal"):
+                marker = "%s." % marker
+            elif marker and kind is None and str(marker).isdigit():
+                marker = "%s." % marker
         # a stycke/punkt often introduces a list -- render its punkt/lista children
         # (previously dropped, so numbered lists vanished from the page). The NF
         # flattens nested lists into document order (nf.flatten_list); rebuild the

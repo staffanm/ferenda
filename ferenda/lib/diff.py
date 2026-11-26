@@ -74,9 +74,18 @@ def blocks(nodes):
                             "text": " | ".join(runs_text(c)
                                                for c in rad.get("cells", []))})
         elif kind in _LEAF:
-            # `num` is the eurlex vocabulary's marker (a stycke ordinal)
-            marker = (node.get("beteckning") or node.get("ordinal")
-                      or node.get("num") or "")
+            # `num` is the eurlex vocabulary's marker (a stycke ordinal).
+            # A strecksats item carries a positional ordinal ("1", "2", …), so
+            # keying it on "–" keeps inserting a dash item from shifting every
+            # unchanged dash item below it (#116).
+            list_kind = node.get("kind")
+            if kind == "punkt" and list_kind == "strecksats":
+                marker = "–"
+            elif kind == "punkt" and list_kind == "omarkerad":
+                marker = ""
+            else:
+                marker = (node.get("beteckning") or node.get("ordinal")
+                          or node.get("num") or "")
             out.append({"kind": kind, "id": node.get("id"),
                         "marker": str(marker),
                         "text": runs_text(node.get("text", []))})
