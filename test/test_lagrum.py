@@ -1057,11 +1057,11 @@ def test_abbreviation_without_local_definition_keeps_the_global_binding():
 
 
 def test_unknown_abbreviation_definition_is_not_learned():
-    # LSE is not in the abbreviation table, so the grammar can never resolve
+    # XYZL is not in the abbreviation table, so the grammar can never resolve
     # it -- nothing to shadow, nothing to report
     parser = _abbrev_parser()
     parser.parse_text(
-        "genom lagen (1994:1776) om skatt på energi, förkortad LSE, gäller",
+        "genom lagen (1994:1776) om skatt på energi, förkortad XYZL, gäller",
         context={})
     assert parser.local_abbreviations() == {}
 
