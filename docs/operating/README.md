@@ -15,6 +15,7 @@ and deployment. For the architecture and module map, read
 | [`editing.md`](editing.md) | the inline editor and the crop review UI |
 | [`patches.md`](patches.md) | correcting and redacting source material |
 | [`skvfs-harvest.md`](skvfs-harvest.md) | the SKVFS/MTFS bot-wall and its browser transport |
+| [`api-only.md`](api-only.md) | running a read-only API/MCP-only instance synced from prod |
 | [`cutover.md`](cutover.md) | moving lagen.nu from the legacy site to the rebuilt one |
 
 ## 1. Prerequisites

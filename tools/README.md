@@ -42,6 +42,7 @@ the new files in the content repo. It records the public site by default;
 |---|---|---|---|
 | `fetch_poi.sh` | Maven Central | the POI jar stack in `vendor/poi/` | no; skips jars already there |
 | `download-data.sh` | the prod host over ssh | the corpus and catalog in this checkout | adds and updates local files; never deletes |
+| `sync-api.sh` | the prod host (ssh or rsync daemon) | minimal `artifact/`, `catalog.sqlite`, and OpenSearch index for an API/MCP-only host | mirrors `artifact/`; atomically swaps catalog |
 | `keepwarm.sh` | the prod OpenSearch index | a warmed page cache | no |
 | `apitail.sh` | the prod REST log | one line per request, followed live | no |
 | `mcptail.sh` | the prod MCP log | one line per tool call, followed live | no |
