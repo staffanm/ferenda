@@ -39,7 +39,7 @@ from . import analytics, db, reads
 # the ceiling on a single document body, shared by `get_document`'s clamp and
 # `fetch`, which deliberately reads at it -- one number so raising it can't
 # leave the other reader on the old bound.
-MAX_CHARS = 200_000
+MAX_CHARS = 1_000_000
 
 log = logging.getLogger(__name__)
 
@@ -209,9 +209,14 @@ PinpointArg = Annotated[str | None, Field(
     "`search`, `resolve_citation` eller hänvisningsverktygen har returnerat. "
     "Utelämna för hela dokumentet.")]
 MaxCharsArg = Annotated[int, Field(
-    description="Högsta antal tecken av dokumenttexten, tak 200000. Lägre när "
+    description="Högsta antal tecken av dokumenttexten, tak 1000000. Lägre när "
     "en översikt räcker. För mycket långa dokument: begär hellre en exakt "
-    "`pinpoint` än en större text.")]
+    "`pinpoint`, eller läs i delar med `offset`.")]
+CharOffsetArg = Annotated[int, Field(
+    description="Startposition i tecken för markdown-svaret (förvalt 0). "
+    "Använd tillsammans med `max_chars` och `total_chars` för att hämta "
+    "fortsättningen på dokument som är längre än `max_chars`. Stöds inte för "
+    "`format='json'`.")]
 FormatArg = Annotated[Literal["md", "json"], Field(
     description="Textens format. 'md' (förvalt) ger läsbar markdown: rubriker, "
     "paragrafbeteckningar, listor och tabeller, med varje hänvisning som en "
@@ -322,6 +327,8 @@ class Document(TypedDict):
     inbound_count: int
     pinpoint: str | None
     format: Literal["md", "json"]
+    offset: int
+    total_chars: int
     truncated: bool
     text: str
 
@@ -545,6 +552,7 @@ def resolve_citation(citation: CitationArg) -> ResolvedCitations:
 @mcp.tool(title="Hämta ett dokuments text och metadata", annotations=READ_ONLY)
 def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
                  max_chars: MaxCharsArg = 20000,
+                 offset: CharOffsetArg = 0,
                  format: FormatArg = "md") -> Document:
     """Hämtar metadata och fullständig text för ett känt dokument, eller för
     en bestämd del av det.
@@ -560,17 +568,23 @@ def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
     kan skickas vidare till verktygen. Ange `format='json'` för dokumentets
     råa artefakt-JSON i stället, när svaret ska bearbetas strukturellt.
 
-    Lång markdown kapas vid `max_chars` (högst 200 000 tecken). Är svaret märkt
-    `truncated: true` har bara början hämtats -- hänvisa då inte till text som
-    inte returnerats, utan begär en mer exakt `pinpoint`. JSON kapas aldrig:
-    ryms inte trädet inom `max_chars` blir det ett fel som säger vad som
-    behövs i stället.
+    Lång markdown kapas vid `max_chars` (högst 1 000 000 tecken). Är svaret
+    märkt `truncated: true` har bara en del hämtats (`offset`..`offset +
+    len(text)` av `total_chars`) -- hänvisa inte till text som inte returnerats;
+    fortsätt med `offset` eller begär en mer exakt `pinpoint`. JSON kapas
+    aldrig och stöder inte `offset > 0`: ryms inte trädet inom `max_chars` blir
+    det ett fel som säger vad som behövs i stället.
 
     Svaret: uri, source, kind, label, title, source_url (utgivarens egen sida),
     inbound_count (hur ofta dokumentet citeras), den efterfrågade `pinpoint`,
-    `format` och `text`.
+    `format`, `offset`, `total_chars`, `truncated` och `text`.
     """
     max_chars = max(1, min(max_chars, MAX_CHARS))
+    offset = max(0, offset)
+    if format == "json" and offset:
+        raise ValueError(
+            "offset is not supported for format='json' -- request a pinpoint "
+            "or use format='md'")
     # a fragment in `uri` is a pinpoint too; an explicit `pinpoint` wins
     uri, _, frag = uri.partition("#")
     pinpoint = (pinpoint or frag).lstrip("#") or None
@@ -598,6 +612,7 @@ def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
             "the artifact JSON is %d chars, over max_chars=%d -- raise "
             "max_chars (ceiling %d), request a pinpoint, or use format='md'"
             % (len(body), max_chars, MAX_CHARS))
+    chunk = body[offset:offset + max_chars]
     # named rather than splatted from `data`: the keys are the tool's declared
     # output schema, so spelling them here is what makes a change to
     # `reads.document` a type error instead of a silently altered contract
@@ -605,8 +620,8 @@ def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
         uri=data["uri"], source=data["source"], kind=data["kind"],
         label=data["label"], title=data["title"],
         source_url=data["source_url"], inbound_count=data["inbound_count"],
-        pinpoint=pinpoint, format=format, truncated=len(body) > max_chars,
-        text=body[:max_chars])
+        pinpoint=pinpoint, format=format, offset=offset, total_chars=len(body),
+        truncated=offset + len(chunk) < len(body), text=chunk)
 
 
 @mcp.tool(title="Hämta ett dokument via sökresultatets id", annotations=READ_ONLY)
@@ -627,7 +642,7 @@ def fetch(id: FetchIdArg) -> FetchedDocument:
     Svaret: id, title, url (absolut publik adress), text (markdown, som
     `get_document` ger) och `metadata` med
     source, kind, label, utgivarens sida, inbound_count, den lästa `pinpoint`
-    (null för ett helt dokument) och `truncated`. Texten kapas vid 200 000
+    (null för ett helt dokument) och `truncated`. Texten kapas vid 1 000 000
     tecken; är `metadata.truncated` true har du ett prefix, inte hela
     bestämmelsen -- hämta då ett `#`-utpekat id i stället.
     """

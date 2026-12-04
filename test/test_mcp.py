@@ -196,8 +196,19 @@ def test_get_document_full_and_pinpoint(corpus):
 
 
 def test_get_document_truncates(corpus):
-    doc = mcpmod.get_document("https://lagen.nu/1962:700", max_chars=10)
-    assert doc["truncated"] and len(doc["text"]) == 10
+    full = mcpmod.get_document("https://lagen.nu/1962:700")
+    assert mcpmod.MAX_CHARS >= 1_000_000
+    assert full["offset"] == 0 and full["total_chars"] == len(full["text"])
+    assert not full["truncated"]
+
+    first = mcpmod.get_document("https://lagen.nu/1962:700", max_chars=10)
+    assert first["truncated"] and len(first["text"]) == 10
+    assert first["offset"] == 0 and first["total_chars"] == len(full["text"])
+
+    rest = mcpmod.get_document("https://lagen.nu/1962:700", max_chars=1000,
+                               offset=10)
+    assert not rest["truncated"] and rest["offset"] == 10
+    assert first["text"] + rest["text"] == full["text"]
 
 
 def test_get_document_format_defaults_to_markdown(corpus):
@@ -226,6 +237,9 @@ def test_get_document_format_json_refuses_to_truncate(corpus):
     with pytest.raises(ValueError, match="max_chars"):
         mcpmod.get_document("https://lagen.nu/1962:700", format="json",
                             max_chars=10)
+    with pytest.raises(ValueError, match="offset"):
+        mcpmod.get_document("https://lagen.nu/1962:700", format="json",
+                            offset=10)
     assert mcpmod.get_document("https://lagen.nu/1962:700", format="md",
                                max_chars=10)["truncated"]
 
