@@ -2076,10 +2076,12 @@ def _analyze_targets(monkeypatch, expansions, outcome, tmp_path):
         return path
 
     monkeypatch.setattr(ai_analyze, "analyze", fake_analyze)
-    # the helper fakes the analysis, so it must fake the length lookup too --
-    # otherwise the length floor reads artifacts that this fixture never wrote.
+    # the helper fakes the analysis, so it must fake the length lookup and
+    # analysed-index update too -- otherwise they read artifacts / ärende
+    # records that this fixture never wrote.
     # Long enough to clear the floor; a test that cares overrides it after.
     monkeypatch.setattr(ai_analyze, "answer_chars", lambda _: 10_000)
+    monkeypatch.setattr(ai_analyze, "mark_analysed", lambda *a, **kw: None)
     return seen
 
 
