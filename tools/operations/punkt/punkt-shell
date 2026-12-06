@@ -1,0 +1,30 @@
+#!/usr/bin/python3 -I
+"""Dedicated login shell. Install only after key and command approval."""
+
+import os
+import sys
+
+COMMANDS = {
+    "status": ("status",),
+    "restart nginx": ("restart", "nginx"),
+    "restart matomo": ("restart", "matomo"),
+    "restart ferenda": ("restart", "ferenda"),
+}
+ENV = {"PATH": "/usr/bin:/bin", "HOME": "/var/empty/punkt", "LANG": "C.UTF-8"}
+
+
+def main():
+    # sshd invokes the account shell with -c and its ForceCommand value.
+    if sys.argv[1:] != ["-c", "/usr/local/libexec/punkt-shell"]:
+        return 126
+    command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if command not in COMMANDS:
+        print("Command denied", file=sys.stderr)
+        return 126
+    os.chdir("/")
+    os.execve("/usr/bin/sudo", ["sudo", "-n", "--",
+              "/usr/local/libexec/punkt-ops", *COMMANDS[command]], ENV)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

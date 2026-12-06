@@ -17,6 +17,7 @@ and deployment. For the architecture and module map, read
 | [`skvfs-harvest.md`](skvfs-harvest.md) | the SKVFS/MTFS bot-wall and its browser transport |
 | [`api-only.md`](api-only.md) | running a read-only API/MCP-only instance synced from prod |
 | [`cutover.md`](cutover.md) | moving lagen.nu from the legacy site to the rebuilt one |
+| [`punkt-access.md`](punkt-access.md) | restricted SSH operations, writer-safe restart admission, cache proposal and revocation |
 
 ## 1. Prerequisites
 

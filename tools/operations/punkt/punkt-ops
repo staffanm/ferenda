@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -I
+"""Fixed Docker operations. This is a proposal, not an installed service."""
+
+import fcntl
+import json
+import os
+import re
+import select
+import stat
+import subprocess
+import sys
+import syslog
+import time
+
+SERVICES = (
+    "certbot", "db", "ferenda", "ferenda-legacy", "matomo", "mediawiki",
+    "nginx", "opensearch", "rsync",
+)
+ALLOWED = (("status",), ("restart", "nginx"), ("restart", "matomo"),
+           ("restart", "ferenda"))
+ENV = {"PATH": "/usr/bin:/bin", "HOME": "/var/empty/punkt", "LANG": "C.UTF-8"}
+DOCKER = ("/usr/bin/docker", "--config", "/etc/punkt/docker",
+          "--host", "unix:///var/run/docker.sock")
+STATE_FORMAT = (
+    '{"id":{{json .Id}},"state":{{json .State.Status}},'
+    # A container without a health check has no Health key at all, and a
+    # missing key is an error for the dot form.
+    '"health":{{if index .State "Health"}}{{json .State.Health.Status}}{{else}}null{{end}},'
+    '"restarts":{{json .RestartCount}},"image":{{json .Image}},'
+    '"started":{{json .State.StartedAt}},'
+    '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
+    '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    '"oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}}}'
+)
+COOLDOWN = 300
+CONTROL = "/var/lib/ferenda-control"
+GUARD = "/usr/local/libexec/punkt-guard"
+
+
+def docker(*args):
+    return subprocess.run(
+        [*DOCKER, *args], env=ENV, cwd="/", stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, check=True, timeout=60,
+    ).stdout
+
+
+def containers():
+    result = {}
+    ids = docker("container", "ls", "--all", "--no-trunc", "--filter",
+                 "label=com.docker.compose.project=ferenda", "--filter",
+                 "label=com.docker.compose.oneoff=False", "--format", "{{.ID}}")
+    for ident in ids.splitlines():
+        if not re.fullmatch(r"[0-9a-f]{64}", ident):
+            raise ValueError("Invalid container ID")
+        item = json.loads(docker("container", "inspect", "--format", STATE_FORMAT, ident))
+        if (item["id"] != ident or item["project"] != "ferenda"
+                or item["oneoff"] != "False"):
+            raise ValueError("Container identity changed")
+        service = item["service"]
+        if service not in SERVICES:
+            continue
+        if service in result:
+            raise ValueError("More than one container for a service")
+        result[service] = item
+    return result
+
+
+def status(items):
+    disks = {}
+    for path in ("/", "/mnt/data", "/mnt/forstor"):
+        info = os.statvfs(path)
+        disks[path] = {"total_bytes": info.f_blocks * info.f_frsize,
+                       "available_bytes": info.f_bavail * info.f_frsize}
+    return {
+        "services": {
+            name: ({key: items[name][key] for key in ("state", "health", "restarts")}
+                   if name in items else {"state": "absent"})
+            for name in SERVICES
+        },
+        "load_average": os.getloadavg(),
+        "disks": disks,
+    }
+
+
+def record_attempt(service, lock):
+    lock.seek(0)
+    saved = lock.read()
+    attempts = json.loads(saved) if saved else {}
+    now = time.monotonic()
+    if service in attempts and now - attempts[service] < COOLDOWN:
+        raise ValueError("Restart cooldown is active")
+    # Record the attempt first. A failed or interrupted restart also consumes it.
+    attempts[service] = now
+    lock.seek(0)
+    lock.truncate()
+    json.dump(attempts, lock)
+    lock.flush()
+    os.fsync(lock.fileno())
+
+
+def validate_guard(item):
+    # Inspect the immutable image, not a tag a deploy may have moved.
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", item["image"]):
+        raise ValueError("Invalid image ID")
+    version = docker("image", "inspect", "--format",
+                     '{{index .Config.Labels "nu.lagen.restart-guard"}}', item["image"])
+    if version.strip() != "1":
+        raise ValueError("The container image does not support restart admission")
+    details = json.loads(docker("container", "inspect", "--format",
+                               '{"env":{{json .Config.Env}},"mounts":{{json .Mounts}}}',
+                               item["id"]))
+    if [v for v in details["env"] if v.startswith("FERENDA_CONTROL_DIR=")] != [
+            "FERENDA_CONTROL_DIR=/run/ferenda-control"]:
+        raise ValueError("The container has no fixed restart admission configuration")
+    gates = [m for m in details["mounts"] if m["Destination"] == "/run/ferenda-control"]
+    if (len(gates) != 1 or gates[0]["Type"] != "bind"
+            or gates[0]["Source"] != CONTROL or not gates[0]["RW"]):
+        raise ValueError("The container does not share the host admission directory")
+    for mount in details["mounts"]:
+        target = mount["Destination"].rstrip("/")
+        if any(path == target or path.startswith(target + "/")
+               or target.startswith(path + "/") for path in (
+                "/app/ferenda", "/app/.venv", "/run/ferenda-control")):
+            # The directory mount itself is expected, but no file overlay is.
+            if target != "/run/ferenda-control":
+                raise ValueError("A mount shadows admission code or the lock file")
+    # Neither the application nor Punkt may replace the gate inode or helper.
+    for path in ("/", "/var", "/var/lib", CONTROL, "/usr", "/usr/local",
+                 "/usr/local/libexec", GUARD):
+        info = os.lstat(path)
+        expected_type = stat.S_ISREG if path == GUARD else stat.S_ISDIR
+        if info.st_uid != 0 or info.st_mode & 0o022 or not expected_type(info.st_mode):
+            raise ValueError("Unsafe restart guard installation")
+    info = os.lstat(CONTROL + "/admission.lock")
+    if (info.st_uid != 0 or info.st_gid != 3362 or info.st_nlink != 1
+            or not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o660):
+        raise ValueError("Unsafe restart admission file")
+    info = os.lstat(CONTROL + "/writers")
+    if (info.st_uid != 1001 or info.st_gid != 3362 or not stat.S_ISDIR(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o770):
+        raise ValueError("Unsafe writer registration directory")
+    filesystem = subprocess.run(
+        ["/usr/bin/findmnt", "-rn", "-o", "FSTYPE", "-T", CONTROL],
+        env=ENV, cwd="/", stdin=subprocess.DEVNULL, capture_output=True,
+        text=True, check=True, timeout=10,
+    ).stdout.strip()
+    if filesystem != "ext4":
+        raise ValueError("The restart admission file must use the verified local filesystem")
+
+
+def guard_line(worker, expected):
+    if not select.select([worker.stdout], [], [], 5)[0]:
+        raise TimeoutError("The admission coordinator did not answer")
+    if worker.stdout.readline() != expected:
+        raise ValueError("The admission coordinator refused the operation")
+
+
+def guarded_restart(item, lock):
+    validate_guard(item)
+    worker = subprocess.Popen(
+        ["/usr/bin/python3", "-I", GUARD, "maintenance", CONTROL],
+        env=ENV, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, user=1001, group=3362, extra_groups=(),
+    )
+    locked = release = False
+    try:
+        guard_line(worker, "locked\n")
+        locked = release = True
+        # Reuse the existing deploy check inside the container's PID namespace.
+        # It runs as the application user, never as host or container root.
+        docker("container", "exec", "--user", "1001:3362", item["id"],
+               "/app/.venv/bin/python", "-m", "ferenda.lib.writerlock")
+        record_attempt("ferenda", lock)
+        release = False  # Any failure from here can leave a pending Docker request.
+        docker("container", "restart", "--time", "30", item["id"])
+        deadline = time.monotonic() + 90
+        while True:
+            current = json.loads(docker("container", "inspect", "--format",
+                                        STATE_FORMAT, item["id"]))
+            if (current["id"] != item["id"] or current["image"] != item["image"]
+                    or current["project"] != "ferenda" or current["service"] != "ferenda"
+                    or current["oneoff"] != "False"):
+                raise ValueError("The restarted container identity changed")
+            if (current["state"] == "running" and current["health"] == "healthy"
+                    and current["started"] != item["started"]):
+                release = True
+                return {"service": "ferenda", "result": "restarted-and-healthy"}
+            if current["state"] != "running" or time.monotonic() >= deadline:
+                raise ValueError("Restart completion is unknown; admission remains blocked")
+            time.sleep(1)
+    finally:
+        try:
+            if locked and release:
+                worker.stdin.write("release\n")
+                worker.stdin.flush()
+                guard_line(worker, "released\n")
+        finally:
+            worker.stdin.close()
+            worker.stdout.close()
+            try:
+                worker.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                worker.kill()  # A killed coordinator leaves the persistent barrier.
+                worker.wait(timeout=5)
+        if locked and release and worker.returncode != 0:
+            raise ValueError("The admission coordinator did not release cleanly")
+
+
+def restart(items, service, lock):
+    item = items[service]  # An absent container requires the human operator.
+    if item["state"] != "running":
+        raise ValueError("Only running containers can be restarted")
+    if service == "ferenda":
+        return guarded_restart(item, lock)
+    record_attempt(service, lock)
+    docker("container", "restart", "--time", "30", item["id"])
+    return {"service": service, "result": "restart-command-completed"}
+
+
+def main():
+    command = tuple(sys.argv[1:])
+    if command not in ALLOWED or os.geteuid() != 0:
+        print("Command denied", file=sys.stderr)
+        return 126
+    os.umask(0o077)
+    os.chdir("/")
+    syslog.openlog("punkt-ops", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
+    syslog.syslog(syslog.LOG_NOTICE, "requested: " + " ".join(command))
+    fd = os.open("/run/punkt-ops.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        metadata = os.fstat(lock.fileno())
+        if (metadata.st_uid != 0 or not stat.S_ISREG(metadata.st_mode)
+                or stat.S_IMODE(metadata.st_mode) != 0o600 or metadata.st_nlink != 1):
+            raise ValueError("Unsafe operation lock")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            syslog.syslog(syslog.LOG_WARNING, "refused: another operation is active")
+            print("Another operation is active", file=sys.stderr)
+            return 75
+        items = containers()
+        output = status(items) if command == ("status",) else restart(items, command[1], lock)
+    print(json.dumps(output))
+    syslog.syslog(syslog.LOG_NOTICE, "completed: " + " ".join(command))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        # A trust boundary: do not disclose Docker diagnostics or host paths.
+        # Report failure without retrying a mutating operation.
+        syslog.syslog(syslog.LOG_ERR, "operation failed: " + type(exc).__name__)
+        print("Operation failed; ask the operator to check punkt-ops in the journal",
+              file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,21 @@
+# Proposed /etc/ssh/sshd_config.d/00-punkt.conf. NOT APPROVED FOR INSTALLATION.
+Match User punkt
+    AuthenticationMethods publickey
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    HostbasedAuthentication no
+    GSSAPIAuthentication no
+    AuthorizedKeysFile /etc/ssh/authorized_keys/punkt
+    AuthorizedKeysCommand none
+    AuthorizedPrincipalsFile none
+    AuthorizedPrincipalsCommand none
+    TrustedUserCAKeys none
+    ForceCommand /usr/local/libexec/punkt-shell
+    DisableForwarding yes
+    PermitTunnel no
+    PermitTTY no
+    PermitUserRC no
+    MaxSessions 1
+    LogLevel VERBOSE
+Match all

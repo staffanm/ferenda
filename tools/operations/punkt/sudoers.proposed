@@ -1,0 +1,4 @@
+# Proposed /etc/sudoers.d/punkt. No wildcards or general Docker permission.
+Defaults:punkt env_reset, !setenv
+Defaults:punkt secure_path=/usr/sbin:/usr/bin:/sbin:/bin
+punkt ALL=(root) NOPASSWD: NOSETENV: /usr/local/libexec/punkt-ops status, /usr/local/libexec/punkt-ops restart nginx, /usr/local/libexec/punkt-ops restart matomo, /usr/local/libexec/punkt-ops restart ferenda
