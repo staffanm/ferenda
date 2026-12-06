@@ -1727,12 +1727,27 @@ def _fake_pool(deliver=(), corpse=None, late=(), inflight=None):
     class FakePool:
         _pool = ()
 
-        def __init__(self, *a, **kw): pass
+        def __init__(self, *a, **kw):
+            self.closed = self.joined = False
+            self.unanswered = False
         def __enter__(self): return self
-        def __exit__(self, *a): return False
+        def __exit__(self, exc_type, *_a):
+            if exc_type is None:
+                assert self.joined == (not self.unanswered), "join only a fully drained pool"
+            return False
+
+        def close(self):
+            self.closed = True
+
+        def join(self):
+            assert self.closed
+            assert not self.unanswered, "joining a pool with a lost result would hang"
+            self.joined = True
 
         def apply_async(self, _fn, args, callback=None, error_callback=None):
             _source, _action, bf = args[0]
+            if bf not in deliver and not any(name == bf for name, _ in late):
+                self.unanswered = True
             if bf == corpse:
                 (inflight / "99999").write_text(bf)
             if bf in deliver:
@@ -1831,9 +1846,20 @@ def test_a_free_worker_takes_the_most_expensive_known_document(tmp_path, monkeyp
     class RecordingPool:
         _pool = ()
 
-        def __init__(self, *a, **kw): pass
+        def __init__(self, *a, **kw):
+            self.closed = self.joined = False
         def __enter__(self): return self
-        def __exit__(self, *a): return False
+        def __exit__(self, exc_type, *_a):
+            if exc_type is None:
+                assert self.joined, "successful workers must finalize before pool exit"
+            return False
+
+        def close(self):
+            self.closed = True
+
+        def join(self):
+            assert self.closed
+            self.joined = True
 
         def apply_async(self, _fn, args, callback=None, error_callback=None):
             dispatched.append(args[0][2])

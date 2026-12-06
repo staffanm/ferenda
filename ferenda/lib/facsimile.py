@@ -37,7 +37,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import cachesweep, layout, util
+from . import cachesweep, layout, restartguard, util
 
 DPI = 150
 # What a crop is rendered at for the page it is printed on. Twice the page DPI:
@@ -156,7 +156,7 @@ def _run_pdftoppm(pdf_path, page, out_path, dpi, crop):
     os.close(fd)                      # the reservation, not the render target
     png = Path(root + ".png")         # what pdftoppm -singlefile appends
     try:
-        subprocess.run(
+        restartguard.run(
             ["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page),
              *crop, "-singlefile", str(pdf_path), root],
             capture_output=True, check=True, timeout=TIMEOUT)

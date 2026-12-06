@@ -127,6 +127,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # `git rev-parse` at runtime -- the deploy passes GIT_SHA (the pushed commit),
 # and the ops dashboard reads FERENDA_GIT_SHA. Unset -> "unknown".
 ARG GIT_SHA=unknown
+LABEL nu.lagen.restart-guard="1"
 
 # venv console scripts (incl. `lagen`) on PATH; point search + wiki at the
 # sidecar cluster / mounted content repo (config.py reads these env vars).

@@ -24,7 +24,7 @@ import json
 import subprocess
 from datetime import datetime, timezone
 
-from . import git, util
+from . import git, restartguard, util
 
 BRANCH = "main"
 BRANCH_REF = "refs/heads/" + BRANCH
@@ -118,6 +118,13 @@ def publish(repodir, stream, *, branch_ref, staging_branch_ref, old_tip,
     reuse), so the discarded ones are actually removed, not merely
     unreferenced -- otherwise the repository grows without bound. An
     append never discards anything, so it never needs this."""
+    with restartguard.writing():
+        return _publish(repodir, stream, branch_ref=branch_ref,
+                        staging_branch_ref=staging_branch_ref, old_tip=old_tip,
+                        reclaim=reclaim)
+
+
+def _publish(repodir, stream, *, branch_ref, staging_branch_ref, old_tip, reclaim):
     git.run(repodir, "update-ref", "-d", staging_branch_ref)
     proc = subprocess.Popen(["git", "-C", str(repodir), "fast-import",
                              "--quiet"], stdin=subprocess.PIPE)

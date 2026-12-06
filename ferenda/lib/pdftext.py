@@ -40,7 +40,7 @@ from typing import NamedTuple
 import brotli
 from lxml import etree  # ty: ignore[unresolved-import]  # lxml ships no stubs
 
-from . import layout, patch
+from . import layout, patch, restartguard
 from .errors import SkipDocument
 from .util import normalize_space, write_atomic
 
@@ -269,7 +269,7 @@ def ocr_pdf(path, lang, dest=None):
     # (exit 2: the remissvar sou/2024:63 uppsala-universitet-juridiska-
     # institutionen and sou/2020:54 radda-barnen). The sidecar is read for its
     # text only and never served, and the signed original stays untouched.
-    subprocess.run(["ocrmypdf", "--quiet", "--force-ocr", "--continue-on-soft-render-error",
+    restartguard.run(["ocrmypdf", "--quiet", "--force-ocr", "--continue-on-soft-render-error",
                     "--invalidate-digital-signatures",
                     "--tesseract-timeout", "900", "-l", lang, str(path), str(partial)],
                    check=True, capture_output=True)
@@ -367,7 +367,7 @@ def repair_pdf(path):
             cached.stat().st_mtime_ns >= Path(path).stat().st_mtime_ns:
         return cached
     staged = cached.with_suffix(".pdf.part")
-    subprocess.run(["gs", "-q", "-o", str(staged), "-sDEVICE=pdfwrite",
+    restartguard.run(["gs", "-q", "-o", str(staged), "-sDEVICE=pdfwrite",
                     str(path)], check=True, capture_output=True)
     os.replace(staged, cached)
     return cached

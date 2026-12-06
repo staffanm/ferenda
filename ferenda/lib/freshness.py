@@ -34,7 +34,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import config
-from . import compress, runlog, util
+from . import compress, restartguard, runlog, util
 from . import stage as protocol
 from .errors import SkipDocument
 
@@ -511,6 +511,7 @@ def _worker(job):
 
 
 def _worker_init(run_options: protocol.RunOptions):
+    restartguard.protect_worker()
     # child processes re-import this module fresh -- carry the run options
     # across the process boundary. The manifest is NOT shipped through
     # initargs: each worker re-imports the module fresh and load_manifest opens
@@ -862,6 +863,12 @@ def _run_parallel(source, action, feed, jobs, absorb, priority, force=None):
                 outstanding.discard(basefile)
                 lost.discard(basefile)     # delivered after all: nothing was lost
                 absorb(res, basefile)
+        # A lost result leaves Pool's result cache pending forever, so join
+        # would hang that recovery path. Only a fully drained pool can exit
+        # cleanly; a broken pool keeps its durable admission registrations.
+        if not outstanding:
+            pool.close()
+            pool.join()
     # the loop exits only with every un-lost result absorbed; any other state
     # must crash with a diagnosis here, not be papered over by the rebuild below
     assert outstanding == lost, (outstanding, lost)

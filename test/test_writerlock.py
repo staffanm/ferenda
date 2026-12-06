@@ -7,12 +7,94 @@ from pathlib import Path
 
 import pytest
 
-from ferenda.lib import writerlock
+from ferenda.lib import restartguard, writerlock
 
 
 @pytest.fixture
 def lock(tmp_path):
     return tmp_path / "writer.lock"
+
+
+@pytest.fixture
+def admission(tmp_path, monkeypatch):
+    directory = tmp_path / "control"
+    directory.mkdir()
+    (directory / "writers").mkdir()
+    (directory / "admission.lock").touch(mode=0o660)
+    monkeypatch.setenv("FERENDA_CONTROL_DIR", str(directory))
+    return directory
+
+
+def test_writer_excludes_restart_through_lease_cleanup(lock, admission):
+    lease = writerlock.acquire("all relate", lock=lock)
+    with pytest.raises(restartguard.Held):
+        restartguard.maintenance(admission)
+    lease.release()
+    with restartguard.maintenance(admission) as guard:
+        restartguard.finish(guard)
+
+
+def test_restart_refuses_new_writer_before_any_legacy_lock_write(lock, admission):
+    with restartguard.maintenance(admission) as guard:
+        with pytest.raises(writerlock.Held):
+            writerlock.acquire("all relate", lock=lock)
+        assert not lock.exists()
+        restartguard.finish(guard)
+    with writerlock.acquire("all relate", lock=lock):
+        assert lock.exists()
+
+
+def test_refused_writer_does_not_leak_admission_lock(lock, admission):
+    with writerlock.acquire("first", lock=lock):
+        with pytest.raises(writerlock.Held):
+            writerlock.acquire("second", lock=lock)
+    with restartguard.maintenance(admission) as guard:
+        restartguard.finish(guard)
+
+
+def test_failed_lease_initialization_closes_admission(lock, admission, monkeypatch):
+    def failed_write(*args):
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(writerlock.util, "write_atomic", failed_write)
+    with pytest.raises(OSError, match="simulated"):
+        writerlock.acquire("all relate", lock=lock)
+    with restartguard.maintenance(admission) as guard:
+        restartguard.finish(guard)
+
+
+def test_unreadable_lease_cleanup_still_closes_admission(lock, admission):
+    lease = writerlock.acquire("all relate", lock=lock)
+    (lock / "holder.json").write_text("not json")
+    lease.release()
+    lease.release()  # Repeated cleanup must not close another invocation's lock.
+    with restartguard.maintenance(admission) as guard:
+        restartguard.finish(guard)
+
+
+def test_configured_missing_admission_never_bypasses_restart_protection(lock, admission):
+    (admission / "admission.lock").unlink()
+    with pytest.raises(FileNotFoundError):
+        writerlock.acquire("all relate", lock=lock)
+    assert not lock.exists()
+
+
+def test_admission_cleanup_failure_preserves_run_outcome_and_blocks_restart(
+        lock, admission, monkeypatch, capsys):
+    lease = writerlock.acquire("all relate", lock=lock)
+    registry = lease.admission.registry
+    original_rmdir = os.rmdir
+
+    def failed_registration_removal(path, *args, **kwargs):
+        if kwargs.get("dir_fd") == registry:
+            raise PermissionError("simulated registry failure")
+        return original_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", failed_registration_removal)
+    lease.release()
+    assert "could not release restart admission" in capsys.readouterr().err
+    with pytest.raises(restartguard.Held, match="interrupted writer"):
+        restartguard.maintenance(admission)
 
 
 def test_a_second_writer_is_refused_and_told_who_holds_it(lock):

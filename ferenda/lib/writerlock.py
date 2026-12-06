@@ -38,7 +38,7 @@ import uuid
 from pathlib import Path
 
 from .. import config
-from . import runlog, util
+from . import restartguard, runlog, util
 
 LOCK = config.DATA / ".build" / "writer.lock"
 
@@ -169,9 +169,10 @@ class Lease:
     saying so. A daemon thread, so it never holds the process open.
     """
 
-    def __init__(self, path, holder):
+    def __init__(self, path, holder, admission=None):
         self.path = path
         self.holder = holder
+        self.admission = admission
         self._stop = threading.Event()
         self._beat = threading.Thread(target=self._heartbeat, daemon=True,
                                       name="writer-lease")
@@ -229,6 +230,21 @@ class Lease:
         ledger's own end record, so an exception here would replace the run's
         real failure and lose the ledger entry with it.
         """
+        try:
+            self._release()
+        finally:
+            if self.admission is not None:
+                try:
+                    self.admission.close()
+                except OSError as exc:
+                    # Preserve the run's outcome; a registration left behind
+                    # keeps restarts blocked until the operator investigates.
+                    print("writer lock: could not release restart admission (%s)" % exc,
+                          file=sys.stderr, flush=True)
+                finally:
+                    self.admission = None
+
+    def _release(self):
         self._stop.set()
         if not self.held():
             return
@@ -251,6 +267,23 @@ def acquire(command, *, run_id=None, lock=LOCK):
     ("sfs parse", "all relate") -- it is the whole message a second writer
     gets, so it has to name the run rather than the module.
     """
+    # Optional on development machines. Once configured, a missing or broken
+    # control mount is an error, never permission to bypass maintenance.
+    admission = None
+    lease = None
+    try:
+        try:
+            admission = restartguard.configured_writer()
+        except restartguard.Held as exc:
+            raise Held(str(exc)) from exc
+        lease = _acquire(command, run_id=run_id, lock=lock, admission=admission)
+        return lease
+    finally:
+        if lease is None and admission is not None:
+            admission.close()
+
+
+def _acquire(command, *, run_id, lock, admission):
     lock.parent.mkdir(parents=True, exist_ok=True)
     try:
         lock.mkdir()
@@ -279,7 +312,7 @@ def acquire(command, *, run_id=None, lock=LOCK):
     # arriving mid-takeover sees the old holder or the new one, never a
     # directory with no holder in it, which it would read as a free lease
     util.write_atomic(lock / "holder.json", json.dumps(holder))
-    return Lease(lock, holder)
+    return Lease(lock, holder, admission)
 
 
 def scratch_name(base: Path, run_id: str) -> Path:

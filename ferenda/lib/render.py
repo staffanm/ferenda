@@ -39,6 +39,7 @@ from . import (
     inbound,
     labels,
     layout,
+    restartguard,
     util,
 )
 from .page import (
@@ -700,6 +701,7 @@ _RE_DATED_LYDELSE = re.compile(r"/konsolidering/(\d{4}-\d{2}-\d{2})$")
 
 
 def _render_init(catalog_path, out_root, renderers):
+    restartguard.protect_worker()
     con = catalog.connect(catalog_path)
     _RENDER.update(con=con, site=Site.from_catalog(con), out_root=Path(out_root),
                    renderers=renderers, data_root=catalog.data_root(con))

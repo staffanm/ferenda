@@ -21,6 +21,8 @@ from typing import Any, TextIO
 
 import tqdm as _tqdm
 
+from . import restartguard
+
 
 def text_slug(text: str, *, sep: str = "-", maxlen: int | None = None) -> str:
     """A stable, URL/file-safe slug from arbitrary text: NFKD-folded to ASCII (so
@@ -718,6 +720,7 @@ HANG_TIMEOUT = 3600
 
 
 def _child_init(initializer, initargs):
+    restartguard.protect_worker()
     # every pool child dumps its Python stack if it dies hard, so a crash
     # names the item in flight (as freshness._worker_init's children do); then
     # the caller's own initializer, if it gave one

@@ -14,6 +14,8 @@ attributed commit both editors make.
 import os
 import subprocess
 
+from . import restartguard
+
 
 def run(repo, *args, env=None, capture=False, check=True):
     """Run one ``git -C <repo> <args>``. Returns the stripped stdout when
@@ -28,7 +30,7 @@ def run(repo, *args, env=None, capture=False, check=True):
                               env=env, text=True, capture_output=True)
         return done.stdout.strip()
     assert check, "non-capture git runs always fail fast"
-    subprocess.run(["git", "-C", str(repo), *args], check=True, env=env,
+    restartguard.run(["git", "-C", str(repo), *args], check=True, env=env,
                    stdout=subprocess.DEVNULL)
     return None
 

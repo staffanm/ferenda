@@ -225,6 +225,9 @@ services:
       # this the container's own hostname is used -- a 12-hex container id that
       # changes on every `up -d`, which names nothing.
       - LAGEN_HOST=lagen
+      # Shared with the host's restart coordinator. Provision this local
+      # control directory before deployment; never put the gate on NFS.
+      - FERENDA_CONTROL_DIR=/run/ferenda-control
       # Which peers uvicorn accepts X-Forwarded-For/-Proto from. It defaults to
       # 127.0.0.1 -- the same *host*, not the same compose network -- so nginx
       # (its own container) was an untrusted peer and every request arrived as
@@ -245,6 +248,11 @@ services:
       - /mnt/forstor/ferenda:/app/site/data
       # catalog_root: just catalog.sqlite (+ -wal/-shm), on the fast local disk.
       - /mnt/data/ferenda:/app/catalog
+      - type: bind
+        source: /var/lib/ferenda-control
+        target: /run/ferenda-control
+        bind:
+          create_host_path: false
       # The one checkout the running site WRITES into (a clone on the host):
       # begrepp/kommentar/site markdown, the annotation layers, and the source
       # patches the /patch editor commits (at <WIKI_ROOT>/patches). Both editors
