@@ -663,8 +663,10 @@ def _dump_targets(source):
     when the source keeps historical consolidations (`version_artifacts`).
     `step_kind` is `"dump"` for the main dump and `"dump-versions"` for the
     companion, so both keep their own fingerprint gate and ledger segment while
-    recording under the real source name (`source.name`) on `/ops`."""
-    if source.artifacts is None:
+    recording under the real source name (`source.name`) on `/ops`. A source
+    registered with `dumped=False` has no target: its text is not ours to
+    republish."""
+    if source.artifacts is None or not source.dumped:
         return ()
     targets = [(source.name, "dump", source.artifacts)]
     if source.version_artifacts is not None:
@@ -1024,7 +1026,9 @@ def runs_step(source, verb):
     on disk and so answers for every source."""
     if verb == "download":
         return source.harvest is not None or "download" in source.stages
-    if verb in ("relate", "index", "dump"):
+    if verb == "dump":
+        return source.artifacts is not None and source.dumped
+    if verb in ("relate", "index"):
         return source.artifacts is not None
     if verb == "status":
         return True

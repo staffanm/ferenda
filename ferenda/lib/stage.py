@@ -153,6 +153,9 @@ class Source:
     version_artifacts: Callable[[], list[Path]] | None = None
     searchable: bool = True               # False: relate the source but hold no
                                           # search units for it (kommentar, lawreview)
+    dumped: bool = True                   # False: write no public bulk dump for
+                                          # the source -- its text belongs to a
+                                          # third party (lawreview)
     # which of a document's anchors a citation can name, as a regex the whole
     # anchor must match -- what /api/v1/range publishes beside the document
     # itself (lib/unitindex). None: nothing cites into this source's documents,
