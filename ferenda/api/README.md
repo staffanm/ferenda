@@ -981,6 +981,16 @@ bara visar `POST /mcp/ 200`.
 
 ---
 
+## Källor vars text inte återpubliceras
+
+En källa som registreras med `republished=False` (i dag `lawreview`:
+tidskriftsartiklarna tillhör tidskrifterna och författarna) finns i katalogen,
+så att artikeln kan visas som hänvisande dokument med länk till tidskriften.
+Texten lämnas inte ut: `GET /api/v1/document` och MCP-verktyget `get_document`
+svarar som för ett okänt dokument, `/api/v1/card` ger inget textutdrag för ett
+fragment, `/api/v1/range` bär dokumentet utan text, ingen bulkdump skrivs och
+rsync-tjänsten utesluter källans kataloger.
+
 ## Bulkdumpar (NDJSON)
 
 För maskinkonsumenter som vill ha hela corpuset i stället för att anropa API:t

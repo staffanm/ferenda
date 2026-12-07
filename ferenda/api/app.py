@@ -70,6 +70,7 @@ from ..lib import (
     unitindex,
     util,
 )
+from ..lib import stage as protocol
 from . import (
     analytics,
     auth,
@@ -2185,6 +2186,12 @@ def serve(directory, host="127.0.0.1", port=8000):
     server and no configurable API base to go stale. The static mount is added
     here -- not at import -- so the in-process API client used during `generate`
     (which only calls /api/v1) never needs a built site."""
+    # the withheld sources (`stage.withheld`) are read off the registry, which
+    # only `ferenda.build` fills: served any other way, every source's text
+    # would be handed out
+    assert protocol.SOURCES, (
+        "serve() needs the source registry: start the server with `lagen all "
+        "serve`, which imports ferenda.build")
     # app-level loggers (notably api.mcp's per-tool-call lines) go to stdout
     # alongside uvicorn's access log -- uvicorn only configures its own loggers,
     # so without a root handler those lines vanish

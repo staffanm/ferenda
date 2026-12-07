@@ -142,6 +142,15 @@ def test_a_document_with_anchors_carries_no_text(client):
     assert found == (BB, unitindex.NO_TEXT)
 
 
+def test_a_withheld_source_keeps_its_unit_and_loses_its_text(client, corpus):
+    # the store built before the source was withheld holds the judgment's text;
+    # the unchanged document is rewritten without it, once
+    assert unitindex.update(corpus, PINPOINTS, withheld=frozenset({"dv"}))[1] == 1
+    found, _ = _fetch(client, NJA)
+    assert found == (NJA, unitindex.NO_TEXT)
+    assert unitindex.update(corpus, PINPOINTS, withheld=frozenset({"dv"}))[1] == 0
+
+
 @pytest.mark.parametrize("bits", [12, 13, 16, 20])
 def test_a_unit_is_found_at_every_prefix_length(client, bits):
     for uri in (BB + "#K3P1", PROP + "#sid39", GDPR + "#6.1.a", NJA):

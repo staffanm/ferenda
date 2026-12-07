@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from opensearchpy.exceptions import OpenSearchException
 
 from ..lib import catalog, catalog_rows, facets, inbound, layout, pathgraph, pins, text
+from ..lib import stage as protocol
 from ..lib.pinpoint import (
     case_paragraph_label,
     citation_label,
@@ -139,7 +140,8 @@ def documents(con, *, source=None, kind=None, limit, offset,
 
 def document(con, uri):
     """One document's metadata, full parsed artifact and inbound count -- or
-    None when the catalog has no such uri (each face raises its own way). A
+    None when the catalog has no such uri (each face raises its own way), or
+    when its source's text is not republished (`stage.withheld`). A
     uri with a ``#fragment`` also carries the part of the document it names
     (`pinpoint`), and raises PinpointNotFound when there is no such part."""
     root, _, frag = uri.partition("#")
@@ -147,6 +149,8 @@ def document(con, uri):
     if not row:
         return None
     uri, source, kind, label, title, path, _descriptive, _url = row
+    if source in protocol.withheld():
+        return None
     # synthesized begrepp stubs are real catalog rows with no artifact file
     # (path='') -- served as an empty artifact, like the rendered shell pages
     art = catalog.artifact_for(con, path)
@@ -522,7 +526,10 @@ def card(con, uri):
      short_id, source_url, snippet, cited, path) = row
     unit = unit_anchor(frag) if frag else None
     where = pinpoint_label(unit) if unit else ""
-    found = _pinpoint_snippet(con, path, unit) if unit else None
+    # a part of a withheld document is its text: only the stamped opening
+    # words answer for it
+    found = (_pinpoint_snippet(con, path, unit)
+             if unit and source not in protocol.withheld() else None)
     if found:
         where, snippet = found
     return {

@@ -287,8 +287,10 @@ download → parse → relate → index → dump → generate
 - **index** — push the corpus into OpenSearch for full-text search.
 - **dump** — write the NDJSON bulk export (`dumps/<source>.ndjson.gz`, plus
   `sfs-versions.ndjson.gz` and `eurlex-versions.ndjson.gz` for the archived
-  historical consolidations). A source registered with `dumped=False`
-  (lawreview: the articles belong to the journals) gets no dump.
+  historical consolidations). A source registered with
+  `republished=False` (lawreview: the articles belong to the journals) gets
+  no dump, and the API, MCP, `/api/v1/range` and the rsync daemon do not hand
+  out its text.
   Documents new to the dump are appended as one more gzip member (a reader
   sees one stream); a document that changed in place or vanished, a code
   change or `--force` rewrite the file, so no uri appears twice. The

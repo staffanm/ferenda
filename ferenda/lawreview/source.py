@@ -99,9 +99,9 @@ SOURCES: tuple[Source, ...] = (Source("lawreview", lawreview_list, {
     # link out to the journals), and no search units either -- a hit on one
     # would be a dead link. The citations they make are the whole point.
     searchable=False,
-    # no bulk dump either: the articles belong to the journals and their
-    # authors, so `/dumps/` must not hand out their full text
-    dumped=False,
+    # the articles belong to the journals and their authors: no dump, no
+    # document over the API or MCP, no text in the range store
+    republished=False,
     harvest=lawreview_harvest,
     self_banner=True,
     scopes=frozenset(download.SCOPES),

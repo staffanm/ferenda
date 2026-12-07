@@ -153,9 +153,11 @@ class Source:
     version_artifacts: Callable[[], list[Path]] | None = None
     searchable: bool = True               # False: relate the source but hold no
                                           # search units for it (kommentar, lawreview)
-    dumped: bool = True                   # False: write no public bulk dump for
-                                          # the source -- its text belongs to a
-                                          # third party (lawreview)
+    republished: bool = True              # False: the documents' text belongs
+                                          # to a third party (lawreview), so no
+                                          # channel hands it out -- no bulk dump,
+                                          # no document over the API or MCP, no
+                                          # text in the /api/v1/range store
     # which of a document's anchors a citation can name, as a regex the whole
     # anchor must match -- what /api/v1/range publishes beside the document
     # itself (lib/unitindex). None: nothing cites into this source's documents,
@@ -207,6 +209,13 @@ class Source:
 
 
 SOURCES: dict[str, Source] = {}
+
+
+def withheld():
+    """The names of the registered sources whose text is not republished
+    (`Source.republished` is False)."""
+    return frozenset(name for name, source in SOURCES.items()
+                     if not source.republished)
 
 
 def origin(url):

@@ -41,6 +41,8 @@ WORKER_MEMORY = 1.5e9            # bytes a worker may need for a large consolida
 COMMIT_EVERY = 2000
 POPULAR = 4096                    # units listed after the filter, for filler requests
 NO_TEXT = 0xFFFFFFFF              # a document whose anchors carry its text
+WITHHELD = "withheld"             # stands in for the content hash of a document
+                                  # whose text is not republished
 ANSWER_MAGIC = b"LUR1"
 _ENTRY = struct.Struct("<IHI")    # key suffix, uri length, text length (or a NO_TEXT marker)
 _CODE = [Path(__file__).parent / name for name in
@@ -153,7 +155,8 @@ def begin(catalog_path):
     return left is not None
 
 
-def update(catalog_path, pinpoints, jobs=1, ignore_code=False, changed=None):
+def update(catalog_path, pinpoints, jobs=1, ignore_code=False, changed=None,
+           withheld=frozenset()):
     """Bring the store and the filter beside `catalog_path` up to date with the
     catalog. `pinpoints` maps a source name to its `stage.Source.pinpoints`.
     `changed` is the set of document uris the relate wrote or dropped
@@ -166,6 +169,10 @@ def update(catalog_path, pinpoints, jobs=1, ignore_code=False, changed=None):
     makes the text rebuilds every unit, unless `ignore_code` (the run's
     --ignore-code-changes): then the stored units stay, and the old version
     stays recorded, so a later run rebuilds them.
+    A document of a source named in `withheld` (`stage.withheld`) is one unit
+    with no text. Its `docs` row holds `WITHHELD` in place of the content
+    hash, so a store that still holds its text rewrites it the next time the
+    document is compared.
     Returns ``(units, documents rewritten)``."""
     store = sqlite3.connect(store_path(catalog_path))
     # the API reads the store while a relate updates it: WAL lets both run
@@ -194,7 +201,9 @@ def update(catalog_path, pinpoints, jobs=1, ignore_code=False, changed=None):
     sql = "SELECT uri, source, path, content_hash FROM documents"
     rows = (con.execute(sql) if changed is None
             else util.select_in(con, sql + " WHERE uri IN (%s)", changed))
-    current = {uri: (source, path, content_hash) for uri, source, path, content_hash in rows}
+    current = {uri: (source, "" if source in withheld else path,
+                     WITHHELD if source in withheld else content_hash)
+               for uri, source, path, content_hash in rows}
     sql = "SELECT uri, content_hash FROM docs"
     stored = dict(store.execute(sql) if changed is None
                   else util.select_in(store, sql + " WHERE uri IN (%s)", changed))

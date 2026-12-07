@@ -513,6 +513,7 @@ def cmd_relate(sources, names, force=None, jobs=1):
         units, rewritten = unitindex.update(
             layout.CATALOG, {n: s.pinpoints for n, s in protocol.SOURCES.items()}, jobs,
             ignore_code=protocol.RUN.ignore_code_changes,
+            withheld=protocol.withheld(),
             changed=None if force or full_rebuild or unit_backlog else touched)
         print("relate: unit index written -- %d units, %d documents rewritten (%.1fs)"
               % (units, rewritten, time.perf_counter() - t0))
@@ -664,9 +665,9 @@ def _dump_targets(source):
     `step_kind` is `"dump"` for the main dump and `"dump-versions"` for the
     companion, so both keep their own fingerprint gate and ledger segment while
     recording under the real source name (`source.name`) on `/ops`. A source
-    registered with `dumped=False` has no target: its text is not ours to
+    registered with `republished=False` has no target: its text is not ours to
     republish."""
-    if source.artifacts is None or not source.dumped:
+    if source.artifacts is None or not source.republished:
         return ()
     targets = [(source.name, "dump", source.artifacts)]
     if source.version_artifacts is not None:
@@ -1027,7 +1028,7 @@ def runs_step(source, verb):
     if verb == "download":
         return source.harvest is not None or "download" in source.stages
     if verb == "dump":
-        return source.artifacts is not None and source.dumped
+        return source.artifacts is not None and source.republished
     if verb in ("relate", "index"):
         return source.artifacts is not None
     if verb == "status":

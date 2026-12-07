@@ -1511,7 +1511,7 @@ def test_cmd_dump_announces_one_step_per_source(monkeypatch, tmp_path):
     assert labels == ["one dump", "two dump"]
 
 
-def test_cmd_dump_writes_nothing_for_a_source_registered_undumped(monkeypatch, tmp_path):
+def test_cmd_dump_writes_nothing_for_a_source_not_republished(monkeypatch, tmp_path):
     # lawreview's articles belong to the journals: the source relates, but
     # `/dumps/` must never hold its full text
     monkeypatch.setattr(freshness, "FINGERPRINTS", tmp_path / "fingerprints.json")
@@ -1521,7 +1521,7 @@ def test_cmd_dump_writes_nothing_for_a_source_registered_undumped(monkeypatch, t
     art = tmp_path / "a.json"
     art.write_text('{"uri": "x"}')
     source = Source("undumped", lambda: [], {}, artifacts=lambda: [art],
-                    dumped=False)
+                    republished=False)
     corpus.cmd_dump({"undumped": source}, ["undumped"])
     assert not list((tmp_path / "dumps").glob("*"))
     # the plan counts no dump step for it, but still relates it
@@ -1529,8 +1529,9 @@ def test_cmd_dump_writes_nothing_for_a_source_registered_undumped(monkeypatch, t
     assert corpus.runs_step(source, "relate")
 
 
-def test_the_lawreview_source_is_registered_undumped():
-    assert build.SOURCES["lawreview"].dumped is False
+def test_the_lawreview_source_is_not_republished():
+    assert build.SOURCES["lawreview"].republished is False
+    assert "lawreview" in stage.withheld()
 
 
 def test_rebuild_after_commit_drives_the_right_stages(monkeypatch):

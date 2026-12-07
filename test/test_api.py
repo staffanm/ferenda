@@ -18,7 +18,16 @@ from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 from ferenda import config
 from ferenda.api import app as api
 from ferenda.api import reads
-from ferenda.lib import catalog, compress, facets, inbound, layout, pathgraph, resolve
+from ferenda.lib import (
+    catalog,
+    compress,
+    facets,
+    inbound,
+    layout,
+    pathgraph,
+    resolve,
+    stage,
+)
 
 
 @pytest.fixture
@@ -275,6 +284,34 @@ def test_document_returns_metadata_and_artifact(client):
     assert body["source_url"] == "https://example/bb"
     assert body["inbound_count"] == 1                  # cited by 2018:585
     assert body["artifact"]["structure"][0]["id"] == "K3P1"
+
+
+def test_a_withheld_source_answers_no_document_and_no_part_of_one(
+        client, tmp_path, monkeypatch):
+    # lawreview's articles belong to the journals: the catalog row stays (the
+    # rail lists the article), but no endpoint hands out its text
+    uri = "https://lagen.nu/lawreview/svjt/2026-104"
+    artifact = tmp_path / "artifact/artikel.json"
+    artifact.write_text(json.dumps({
+        "uri": uri, "journal": "svjt", "identifier": "SvJT 2026 s. 104",
+        "metadata": {"title": "En artikel"},
+        "structure": [{"type": "stycke", "id": "S1", "text": ["Första stycket."]},
+                      {"type": "stycke", "id": "S2", "text": ["Andra stycket."]}]}))
+    catalog.rebuild(client.catalog_path, "lawreview", [artifact])
+    monkeypatch.setitem(stage.SOURCES, "lawreview", stage.Source(
+        "lawreview", lambda: [], {}))
+    assert client.get("/api/v1/document", params={"uri": uri}).status_code == 200
+    card = client.get("/api/v1/card", params={"uri": uri + "#S2"}).json()
+    assert "Andra stycket" in card["snippet"]
+    monkeypatch.setitem(stage.SOURCES, "lawreview", stage.Source(
+        "lawreview", lambda: [], {}, republished=False))
+    for params in ({"uri": uri}, {"uri": uri, "format": "md"}, {"uri": uri + "#S2"}):
+        assert client.get("/api/v1/document", params=params).status_code == 404
+    con = sqlite3.connect(client.catalog_path)
+    assert reads.document(con, uri) is None
+    con.close()
+    card = client.get("/api/v1/card", params={"uri": uri + "#S2"}).json()
+    assert "Andra stycket" not in (card["snippet"] or "")
 
 
 def test_document_format_md_swaps_the_artifact_for_markdown(client):

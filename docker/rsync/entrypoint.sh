@@ -23,6 +23,8 @@ if [ -z "$users" ]; then
     users=":none:"
 fi
 
+# lawreview is excluded from both modules: the journal articles belong to the
+# journals and their authors (the source registers `republished=False`).
 cat > /tmp/rsyncd.conf <<EOF
 port = 1873
 use chroot = no
@@ -40,10 +42,12 @@ secrets file = /tmp/rsyncd.secrets
 [artifact]
     path = /data/artifact
     comment = Parsed JSON artifacts (.json.br)
+    exclude = /lawreview/
 
 [downloaded]
     path = /data/downloaded
     comment = Raw downloaded source files (.json.br / .html.br)
+    exclude = /lawreview/
 EOF
 
 exec rsync --daemon --no-detach --config=/tmp/rsyncd.conf
