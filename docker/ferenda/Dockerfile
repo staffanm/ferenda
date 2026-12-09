@@ -113,7 +113,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxtst6 \
         fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
-RUN su app -c "/app/.venv/bin/python -m camoufox fetch"
+# The browser version is pinned. A bare `camoufox fetch` takes the newest
+# release, and the layer cache then keeps that one: prod ran 152 while dev had
+# 156, and a profile that 156 wrote stopped 152 from starting (2026-10 to
+# 2026-12). Changing the pin also rebuilds this layer. Pin dev to the same
+# version with `camoufox set official/stable/<version>` and `camoufox fetch`.
+# `set` needs the version list from `sync`, and without it `set` exits 0 and
+# leaves the newest release active, so the build checks the active version.
+ARG CAMOUFOX_VERSION=159.0-beta.43
+RUN su app -c "/app/.venv/bin/python -m camoufox sync \
+    && /app/.venv/bin/python -m camoufox set official/stable/${CAMOUFOX_VERSION} \
+    && /app/.venv/bin/python -m camoufox active | grep -q '^official/stable/${CAMOUFOX_VERSION} ' \
+    && /app/.venv/bin/python -m camoufox fetch"
 
 # 2) the project itself. `COPY --chown` keeps the code app-owned; the editable
 #    install only adds a few console-script/.pth entries to the (already app-
