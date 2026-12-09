@@ -597,67 +597,102 @@ class TestNmtIssues:
 
 class TestNjelIssues:
     def test_the_archive_names_every_issue(self, monkeypatch):
+        # a trimmed capture of the archive after the platform's theme change
+        # in 2026-11; the old theme's markup made the walk find no issue
         _serve(njel, monkeypatch, _read("njel-archive.html"))
         issues = njel._njel_issues(object())
         assert [(i["id"], i["year"], i["issue"]) for i in issues] == [
-            ("3526", "2024", "1"),
             ("3719", "2026", "2"),
-            ("2717", "2018", "1"),
+            ("3526", "2024", "1"),
             ("NJEL2019%282%29", "2019", "2"),
+            ("2717", "2018", "1"),
         ]
         # the platform's own id for an issue can be a word, and the card's
-        # series line is what states the issue's number and year: the card's
-        # title link can say anything. the platform's Current Issue and
-        # Archives links address no /issue/view/ page, so the walk's href
-        # rule tells them off
+        # volume and year lines state the issue's number and year: the card's
+        # title can say anything ("Inaugural Issue"). the platform's Current
+        # and Archives links address no /issue/view/ page
 
-    def test_a_series_line_beside_a_volume_that_does_not_fit_its_year_refuses(
-            self, monkeypatch):
-        # the platform nests the card's series line inside the heading, the
-        # shape the archive page sets on every card
+    def test_a_volume_that_does_not_fit_its_year_refuses(self, monkeypatch):
         _serve(njel, monkeypatch,
-               "<html><body><div class='media-body'>"
-               "<h2 class='media-heading'>"
-               "<a class='title' "
+               "<html><body>"
+               '<a class="issue-cover-summary" '
                'href="https://journals.lub.lu.se/njel/issue/view/1234">'
-               "Ett nummer</a>"
-               "<div class='series lead'>Vol. 5 No. 1 (2018)</div>"
-               "</h2></div></body></html>")
+               "<h3><div class='issue-cover-summary-vol'>Vol. 5 No. 1</div>"
+               "<div class='issue-cover-summary-year'>2018</div></h3>"
+               "</a></body></html>")
         with pytest.raises(ValueError, match="volume beside"):
+            njel._njel_issues(object())
+
+    def test_an_archive_without_cards_refuses(self, monkeypatch):
+        _serve(njel, monkeypatch,
+               '<html><body><a class="title" '
+               'href="https://journals.lub.lu.se/njel/issue/view/3719">'
+               "Ett nummer</a></body></html>")
+        with pytest.raises(ValueError, match="names no issues"):
             njel._njel_issues(object())
 
 
 class TestNjelRecords:
     ISSUE_URL = "https://journals.lub.lu.se/njel/issue/view/3719"
+    ARTICLE = "https://journals.lub.lu.se/njel/article/view/29082"
+
+    def _pages(self, url):
+        # the fixture's one article page; the others state their first
+        # page in the same meta element
+        if url == self.ARTICLE:
+            return _read("njel-article-29082.html")
+        page = {"29099": "36", "29073": "132"}[url.rsplit("/", 1)[1]]
+        return '<html><head><meta name="citation_firstpage" content="%s"/></head></html>' % page
 
     def test_the_summaries_are_the_records(self):
         records = njel._njel_records_from_page(
-            _read("njel-issue-3719.html"), self.ISSUE_URL, "2026", "2")
+            _read("njel-issue-3719.html"), self.ISSUE_URL, "2026", "2",
+            self._pages)
         assert [r["basefile"] for r in records] == [
             "njel/2026-2-0%d" % i for i in range(1, 4)]
-        first, galleyless, last = records
-        # the title is the summary's heading, the small-type subtitle out
-        assert first["titel"] == ("Selling (EU) Citizenship or Exercising "
-                                  "Sovereignty?")
+        first, second, galleyless = records
+        # the title is the summary's heading, subtitle included: the theme
+        # joins the two with ": ", " : " or a space, so no rule splits them
+        assert first["titel"] == (
+            "Selling (EU) Citizenship or Exercising Sovereignty? : Rethinking "
+            "the EU Law Limits on National Competence in Granting Member State "
+            "Nationality after Commission v Malta")
         assert first["fattare"] == "Alina Tryfonidou"
+        # the first page is the article page's citation_firstpage
         assert first["sida"] == "1"
         # the platform's pdf link is the article's view page: the walk
         # stores the download that streams the pdf itself
         assert first["document_url"] == (
             "https://journals.lub.lu.se/njel/article/download/29082/25242")
+        assert second["titel"] == ("A Successful Attempt to Hijack the "
+                                   "Union’s Liberal Promise: Commission v Malta")
+        assert second["fattare"] == "Elena Basheska, Dimitry V. Kochenov"
+        assert second["sida"] == "36"
         # a summary that names no pdf is an article without a document, kept
         # as one
         assert galleyless["document_url"] is None
         assert galleyless["sida"] == "132"
-        assert last["fattare"] == "Elena Basheska, Dimitry V. Kochenov"
-        assert last["sida"] == "36"
 
     def test_an_issue_page_with_no_summaries_refuses(self):
         with pytest.raises(ValueError, match="sets no summaries"):
             njel._njel_records_from_page(
-                "<html><body>"
-                "<div class='article-summary'></div></body></html>",
-                self.ISSUE_URL, "2026", "2")
+                "<html><body><p>Ingen artikel</p></body></html>",
+                self.ISSUE_URL, "2026", "2", self._pages)
+
+    @pytest.mark.parametrize("html, page", [
+        ('<meta name="citation_firstpage" content="III"/>', "III"),
+        ('<meta name="citation_firstpage" content="116"/>', "116"),
+        ("<title>Utan sidnummer</title>", None),
+    ])
+    def test_the_first_page_comes_from_the_article_page(self, html, page):
+        assert njel._njel_first_page("<html><head>%s</head></html>" % html,
+                                     self.ARTICLE) == page
+
+    def test_an_unreadable_first_page_refuses(self):
+        with pytest.raises(ValueError, match="unreadable first page"):
+            njel._njel_first_page(
+                '<html><head><meta name="citation_firstpage" content="e12"/>'
+                "</head></html>", self.ARTICLE)
 
 
 # --------------------------------------------------------------------------
@@ -1299,10 +1334,12 @@ class TestSiplrSync:
 class TestNjelSync:
     @staticmethod
     def _card(issue_id, title, volume, number, year):
-        return ('<h2><a class="title" '
-                'href="https://journals.lub.lu.se/njel/issue/view/%s">%s</a>'
-                '<div class="series">Vol. %s No. %s (%s)</div></h2>'
-                % (issue_id, title, volume, number, year))
+        return ('<a class="issue-cover-summary" '
+                'href="https://journals.lub.lu.se/njel/issue/view/%s"><h3>'
+                '<div class="issue-cover-summary-vol">Vol. %s No. %s</div>'
+                '<div class="issue-cover-summary-year">%s</div>'
+                '<div class="issue-cover-summary-title">%s</div></h3></a>'
+                % (issue_id, volume, number, year, title))
 
     ARCHIVE = ("<html><body>"
                + _card(30, "Vol 8", "8", "1", "2025")
@@ -1311,23 +1348,27 @@ class TestNjelSync:
                + "</body></html>")
 
     @staticmethod
-    def _summary(title, *, pdf=True):
-        block = ('<div class="article-summary media"><h3>%s</h3>'
-                 '<div class="authors">En Fattare</div>'
-                 '<p class="pages">5-9</p>' % title)
+    def _summary(article, title, *, pdf=True):
+        block = ('<div class="article-summary"><a class="article-summary-link" '
+                 'href="https://journals.lub.lu.se/njel/article/view/%s">'
+                 '<h3 class="article-summary-title">%s</h3>'
+                 '<div class="article-summary-authors">En Fattare</div></a>'
+                 % (article, title))
         if pdf:
-            block += ('<a class="galley-link" '
+            block += ('<a class="article-summary-galley" '
                       'href="https://journals.lub.lu.se/njel/article/view/123">'
                       'PDF</a>')
         return block + "</div>"
 
     ISSUE_LATEST = ("<html><body>"
-                    + _summary("En artikel")
-                    + _summary("En annan")
-                    + _summary("En tredje", pdf=False)
+                    + _summary(1, "En artikel")
+                    + _summary(2, "En annan")
+                    + _summary(3, "En tredje", pdf=False)
                     + "</body></html>")
-    ISSUE_A = ("<html><body>" + _summary("En artikel") + "</body></html>")
-    ISSUE_B = ("<html><body>" + _summary("En artikel") + "</body></html>")
+    ISSUE_A = ("<html><body>" + _summary(4, "En artikel") + "</body></html>")
+    ISSUE_B = ("<html><body>" + _summary(5, "En artikel") + "</body></html>")
+    ARTICLE = ('<html><head><meta name="citation_firstpage" content="5"/>'
+               "</head></html>")
 
     def _request(self, monkeypatch, made):
         def request(session, method, url):
@@ -1340,6 +1381,8 @@ class TestNjelSync:
                 return _FakeResponse(self.ISSUE_A)
             if url.endswith("/issue/view/10"):
                 return _FakeResponse(self.ISSUE_B)
+            if "/article/view/" in url:
+                return _FakeResponse(self.ARTICLE)
             return _FakePdf()
         monkeypatch.setattr(njel.net, "open_session", lambda transport: object())
         monkeypatch.setattr(njel.net, "request", request)
@@ -1356,8 +1399,12 @@ class TestNjelSync:
         made.clear()
         seen, new = njel.njel_sync(tmp_path, delay=0)
         assert (seen, new) == (3, 0)
+        # the summaries set no page range, so the newest issue's article
+        # pages are read for their first page
         assert made == ["https://journals.lub.lu.se/njel/issue/archive",
-                        "https://journals.lub.lu.se/njel/issue/view/30"]
+                        "https://journals.lub.lu.se/njel/issue/view/30"] + [
+            "https://journals.lub.lu.se/njel/article/view/%d" % n
+            for n in (1, 2, 3)]
         mark = json.loads((tmp_path / "njel" / ".watermark.json")
                           .read_text(encoding="utf-8"))
         assert mark["dirty"] is False
