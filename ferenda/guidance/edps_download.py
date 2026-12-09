@@ -65,13 +65,14 @@ Stored per document under ``site/data/downloaded/guidance/edps/``: an
 
 import re
 import time
+from collections import defaultdict
 from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from ..lib import browser
+from ..lib import browser, compress
 from ..lib.errors import UpstreamChanged
-from ..lib.harvest import select_pending, stored_index, walk_records
+from ..lib.harvest import select_pending, walk_records
 from ..lib.net import (
     BROWSER_UA_TRANSPORT,
     Transport,
@@ -84,8 +85,9 @@ from ..lib.util import document_extension, english_date, href, normalize_space
 from .issuers import EDPS, LOPNUMMER_FORST, number_slug
 
 BASE = EDPS.base
-# the by-type view of one series; the EDPS's own doctype segment names it
-VIEW = BASE + "/data-protection/our-work/our-work-by-type/%s_en"
+# the by-type view of one series; the EDPS's own doctype segment names it.
+# The site's 2026 redesign moved the view here, five cards a page.
+VIEW = BASE + "/our-work/search-publications/our-work-by-type/%s_en"
 # a browser profile shared across the run, so the WAF challenge is solved once
 PROFILE = ".browser-profile"
 # seconds a challenged navigation is given to become the page. A page that ran
@@ -143,14 +145,18 @@ def basefile(serie, nummer):
     return "%s/%s/%s" % (EDPS.kod, serie, EDPS.serie(serie).slug(nummer))
 
 
-def last_page(html):
-    """How far the view's pager runs. Pure over the listing HTML.
-
-    The number the pager prints, not a number this walks to blindly: the walk
-    stops on "no new leaf" as well, because a Drupal view that has been filtered
-    can keep answering past its own last page."""
-    pages = [int(n) for n in RE_PAGE.findall(html)]
-    return max(pages) if pages else 0
+def next_page(html):
+    """The page number the pager's "next" link names, or None on the last page.
+    Pure over the listing HTML. The pager prints only a window of page
+    numbers, so its highest number is not the last page."""
+    link = BeautifulSoup(html, "html.parser").select_one('a[rel="next"]')
+    if link is None:
+        return None
+    match = RE_PAGE.search(href(link))
+    if match is None:
+        raise UpstreamChanged("the EDPS pager's next link names no page: %r"
+                              % href(link))
+    return int(match.group(1))
 
 
 def document_key(url):
@@ -196,6 +202,10 @@ def _file_group(block):
 def listing_rows(html):
     """The document rows one listing page names. Pure over the HTML.
 
+    Each row is a card: the title link, the date as day, month and year
+    spans, the file groups, and the topic tags under "Topics". The card's
+    first tag names the document type and is not a topic.
+
     ``files`` is a *list of groups* in the page's own order, not one flat list:
     a row that publishes a document in parts lists each part under its own
     ``.file-label`` ("Part I: Records and threshold assessment"), and a row that
@@ -204,24 +214,25 @@ def listing_rows(html):
     rows = []
     for article in BeautifulSoup(html, "html.parser").select(
             "article.node--type-edpsweb-publication"):
-        title = article.select_one("h3.node__title a")
+        title = article.select_one(".edps-card-title a")
         if title is None:
             raise UpstreamChanged("an EDPS listing row carries no title link")
-        date = article.select_one(".edpsweb-publication-date")
+        date = article.select_one(".edps-card-date")
         if date is None:
             raise UpstreamChanged("%s is listed with no date" % href(title))
         rows.append({
             "titel": normalize_space(title.get_text()),
             "url": BASE + href(title),
-            "antagen": english_date(" ".join(normalize_space(part.get_text())
-                                             for part in date.select("div"))),
+            "antagen": english_date(" ".join(
+                normalize_space(date.select_one(".%s" % part).get_text())
+                for part in ("day", "month", "year"))),
             "files": [group for group in
                       (_file_group(block) for block in article.select(
                           ".field--name-field-edpb-files > div"))
                       if group],
             "amnesord": [normalize_space(item.get_text()) for item in
-                         article.select(".field--name-field-edpsweb-subjects "
-                                        ".field__item a")],
+                         article.select(".field--name-field-edpb-files"
+                                        ".field--label-above .topic-tag a")],
         })
     return rows
 
@@ -275,18 +286,48 @@ def cover_nummer(pdf_bytes):
 
 
 def known_identities(root):
-    """``{leaf url: (serie, nummer, sprak, dokument url)}`` from the records
-    already stored.
+    """``{dokument url: [(leaf key, nummer), ...]}`` from the records already
+    stored.
 
-    What keeps a steady run from re-reading 400 covers: a row whose leaf address
-    and whose chosen file are both unchanged is the document we already named."""
+    What keeps a steady run from re-reading 400 covers: a row whose chosen file
+    is a document we already stored is that document, under the identity we
+    already gave it. The file is the key, not the leaf address: the site's 2026
+    redesign changed the leaf addresses, and cut-short old ones grew
+    (``return-workplace-and-euis-screening-covid-immunity`` became
+    ``…-covid-immunity-or-infection-status``), while the files kept theirs.
+    The EDPS attached five files to two opinions each, so a file can name more
+    than one record."""
     directory = Path(root) / EDPS.kod
-    if not directory.exists():
-        return {}
-    return stored_index(directory, "source_url",
-                        lambda record: (record["serie"], record["nummer"],
-                                        record["sprak"],
-                                        record.get("dokument_url")))
+    identities = defaultdict(list)
+    if directory.exists():
+        for path in sorted(compress.glob(directory, "*.json")):
+            record = compress.read_json(path)
+            if record.get("dokument_url"):
+                identities[record["dokument_url"]].append(
+                    (leaf_key(record["source_url"]), record["nummer"]))
+    return identities
+
+
+def known_nummer(known, document, url):
+    """The stored nummer of the row at `url` whose chosen file is `document`,
+    or None when no stored record names it. A file stored for more than one
+    record is told apart by the row's leaf key."""
+    candidates = known.get(document, [])
+    if len(candidates) == 1:
+        return candidates[0][1]
+    return next((nummer for key, nummer in candidates if key == leaf_key(url)),
+                None)
+
+
+def leaf_key(url):
+    """A leaf's last address segment, without its page-language suffix and
+    without a date it leads with. The site's 2026 redesign put the date in
+    front of the older leaves (``guidelines-personal-data-breach-notification``
+    became ``2018-12-07-guidelines-personal-data-breach-notification``),
+    dropped the ``_en`` suffix and links some leaves under a French path
+    segment; the key is the same for all of these."""
+    segment = RE_URL_LANG.sub("", url.rstrip("/").rsplit("/", 1)[-1])
+    return RE_URL_DATE.sub("", segment)
 
 
 def _navigate(chrome, url):
@@ -302,23 +343,25 @@ def _navigate(chrome, url):
 
 
 def walk_view(chrome, doctype, delay):
-    """Every row one series' view names, deduplicated by leaf URL.
+    """Every row one series' view names, deduplicated by leaf key.
 
-    Stops on two consecutive pages naming no new leaf rather than on an empty
-    page: a Drupal pager repeats its last rows past the end (EASA's library
-    reports 2,006 rows for 584 documents to a walk that trusts it)."""
+    Follows the pager's "next" link, and also stops on two consecutive pages
+    naming no new leaf: a Drupal pager repeats its last rows past the end
+    (EASA's library reports 2,006 rows for 584 documents to a walk that
+    trusts it). The redesigned site links some leaves under a French path
+    segment, so the leaf key, not the address, tells two rows apart."""
     view = VIEW % doctype
-    html = _navigate(chrome, view)
-    limit, page, quiet, seen, rows = last_page(html), 0, 0, set(), []
-    while page <= limit and quiet < 2:
+    page, quiet, seen, rows = 0, 0, set(), []
+    while page is not None and quiet < 2:
         if page:
             time.sleep(delay)
-            html = _navigate(chrome, "%s?page=%d" % (view, page))
-        fresh = [row for row in listing_rows(html) if row["url"] not in seen]
-        seen.update(row["url"] for row in fresh)
+        html = _navigate(chrome, "%s?page=%d" % (view, page) if page else view)
+        fresh = [row for row in listing_rows(html)
+                 if leaf_key(row["url"]) not in seen]
+        seen.update(leaf_key(row["url"]) for row in fresh)
         rows += fresh
         quiet = quiet + 1 if not fresh else 0
-        page += 1
+        page = next_page(html)
     return rows
 
 
@@ -356,9 +399,8 @@ def edps_sync(root, full=False, only=None, limit=None, delay=0.5):
         sprak, document = chosen
         counts["swedish" if sprak == "sv" else "english"] += 1
         body = None
-        if known.get(row["url"], (None, None, None, None))[3] == document:
-            nummer = known[row["url"]][1]
-        else:
+        nummer = known_nummer(known, document, row["url"])
+        if nummer is None:
             body = fetcher(session, document, timeout=180)()
             counts["covers read"] += 1
             time.sleep(delay)

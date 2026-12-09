@@ -24,6 +24,7 @@ from ferenda.guidance import (
     easa_download,
     eba_download,
     edpb_download,
+    edps_download,
     eiopa_download,
     enisa_download,
     euipo_download,
@@ -49,7 +50,7 @@ from ferenda.guidance.model import (
     vagledning_identifier,
     vagledning_uri,
 )
-from ferenda.lib import compress, lagrum
+from ferenda.lib import compress, harvest, lagrum
 from ferenda.lib import formex as lib_formex
 from ferenda.lib.errors import UpstreamChanged
 from ferenda.lib.harvest import pdf_path
@@ -63,8 +64,7 @@ REGISTRY = EDPB.series
 
 def number_slug(number):
     return _number_slug(number, LOPNUMMER_FORST)
-from ferenda.lib import (catalog, catalog_rows, facets, labels, layout,
-                         render, tpl)
+from ferenda.lib import catalog, catalog_rows, facets, labels, layout, render, tpl
 from ferenda.lib.lagrum import (
     EULAGSTIFTNING,
     VAGLEDNING,
@@ -2382,3 +2382,110 @@ def test_eiopa_leaf_date_is_the_publication_date(dd, iso):
     soup = BeautifulSoup("<dl><dt>Publication date</dt><dd>%s</dd></dl>" % dd,
                          "html.parser")
     assert eiopa_download.leaf_date(soup) == iso
+
+
+# --------------------------------------------------------------------------
+# the EDPS listing, after the site's 2026 redesign
+# --------------------------------------------------------------------------
+
+EDPS_FILES = Path(__file__).parent / "files" / "edps"
+
+
+def _edps(name):
+    return (EDPS_FILES / name).read_text(encoding="utf-8")
+
+
+class TestEdpsListing:
+    """Trimmed captures of the redesigned by-type view. The old parser read
+    ``h3.node__title`` and found no title on the new cards, which failed every
+    guidance download from 2026-11 (hidden until 2026-12 behind a browser that
+    would not start)."""
+
+    def test_a_card_is_a_row(self):
+        rows = edps_download.listing_rows(_edps("guidelines-page0.html"))
+        assert len(rows) == 5
+        first = rows[0]
+        assert first["titel"] == "EDPS Transfer Impact Assessment Checklist"
+        assert first["antagen"] == "2026-06-30"
+        assert first["url"] == (
+            "https://www.edps.europa.eu/data-protection/our-work/publications/"
+            "guidelines/2026-06-30-edps-transfer-impact-assessment-checklist")
+        # the card's first tag names the document type, not a topic
+        assert first["amnesord"] == ["Transfers of data"]
+        assert first["files"] == [[(
+            "English", "https://www.edps.europa.eu/system/files/2026-06/"
+            "26-06-30-edps_tia_checklist_art48-3_eudpr_en.pdf")]]
+
+    def test_a_card_with_parts_keeps_each_file_group(self):
+        video = edps_download.listing_rows(_edps("guidelines-page8.html"))[0]
+        assert video["titel"] == "Video-surveillance"
+        assert video["antagen"] == "2010-03-17"
+        assert [[name for name, _ in group] for group in video["files"]] == [
+            ["German", "English", "French"], ["German", "English"],
+            ["English"], ["English"]]
+        assert video["amnesord"] == [
+            "Privacy in the EU Institutions", "Security & Access to Premises",
+            "Surveillance", "Tracking"]
+
+    def test_the_walk_follows_the_next_link_to_the_last_page(self):
+        # the pager prints a window of five numbers, so its highest number is
+        # not the last page
+        assert edps_download.next_page(_edps("guidelines-page0.html")) == 1
+        assert edps_download.next_page(_edps("guidelines-page8.html")) is None
+
+    def test_an_old_card_without_a_title_link_refuses(self):
+        with pytest.raises(UpstreamChanged, match="no title link"):
+            edps_download.listing_rows(
+                '<article class="node--type-edpsweb-publication">'
+                '<h3 class="node__title">Ett dokument</h3></article>')
+
+    @pytest.mark.parametrize("url", [
+        "https://www.edps.europa.eu/data-protection/our-work/publications/"
+        "guidelines/guidelines-personal-data-breach-notification",
+        "https://www.edps.europa.eu/data-protection/our-work/publications/"
+        "guidelines/2018-12-07-guidelines-personal-data-breach-notification",
+        "https://www.edps.europa.eu/data-protection/our-work/publications/"
+        "lignes-directrices/2018-12-07-guidelines-personal-data-breach-notification",
+        "https://www.edps.europa.eu/data-protection/our-work/publications/"
+        "guidelines/guidelines-personal-data-breach-notification_en",
+    ])
+    def test_a_leaf_key_survives_the_redesign(self, url):
+        assert edps_download.leaf_key(url) == (
+            "guidelines-personal-data-breach-notification")
+
+    def test_a_stored_file_keeps_its_identity_under_a_new_address(self, tmp_path):
+        directory = tmp_path / "edps"
+        directory.mkdir()
+        old = "https://www.edps.europa.eu/data-protection/our-work/publications/"
+        records = [
+            # a cut-short old leaf that grew in the redesign
+            ("riktlinjer", "2021-08-09-return-workplace-and-euis-screening-covid-immunity",
+             old + "guidelines/return-workplace-and-euis-screening-covid-immunity",
+             "/system/files/2021-08/return_en.pdf"),
+            # the EDPS attached one file to two opinions
+            ("yttranden", "2013-04-10-civil-aviation", old + "opinions/civil-aviation_en",
+             "/system/files/2013-04/13-04-10_civil_aviation_en.pdf"),
+            ("yttranden", "2013-04-10-digital-agenda-europe",
+             old + "opinions/digital-agenda-europe_en",
+             "/system/files/2013-04/13-04-10_civil_aviation_en.pdf"),
+        ]
+        for serie, nummer, url, document in records:
+            harvest.write_record(directory / ("%s-%s.json" % (serie, nummer)), {
+                "serie": serie, "nummer": nummer, "source_url": url,
+                "dokument_url": edps_download.BASE + document})
+        known = edps_download.known_identities(tmp_path)
+        assert edps_download.known_nummer(
+            known, edps_download.BASE + "/system/files/2021-08/return_en.pdf",
+            old + "guidelines/2021-08-09-return-workplace-and-euis-screening-"
+            "covid-immunity-or-infection-status") == (
+            "2021-08-09-return-workplace-and-euis-screening-covid-immunity")
+        shared = edps_download.BASE + "/system/files/2013-04/13-04-10_civil_aviation_en.pdf"
+        assert edps_download.known_nummer(
+            known, shared, old + "opinions/digital-agenda-europe_en") == (
+            "2013-04-10-digital-agenda-europe")
+        assert edps_download.known_nummer(
+            known, shared, old + "opinions/civil-aviation_en") == (
+            "2013-04-10-civil-aviation")
+        # a file no record names: the cover is read
+        assert edps_download.known_nummer(
+            known, edps_download.BASE + "/system/files/new.pdf", old + "x") is None
