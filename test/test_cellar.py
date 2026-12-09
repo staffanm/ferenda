@@ -217,3 +217,39 @@ def test_the_filter_keeps_the_relations_in_a_dump_notice():
     assert any("resource_legal_amends_resource_legal" in line for line in kept)
     assert any("resource_legal_implements_resource_legal" in line
                for line in kept)
+
+
+@pytest.mark.parametrize("build_query", [
+    cellar._consolidations_query, cellar._metadata_query, cellar._repeals_query,
+    cellar._relations_query, lambda c: cellar._selection_query(c, ["sv", "en"]),
+])
+def test_chunked_keeps_every_post_body_under_the_endpoint_limit(monkeypatch, build_query):
+    """The endpoint's load balancer answered 403 to every consolidations query
+    from 2026-11 on: 1000 CELEX made an ~80 KB body, and it refuses any body
+    over 8192 bytes. Each chunk must fit, and together they must cover every term."""
+    celexes = ["3%04dR%04d" % (year, n) for year in range(2000, 2026) for n in range(1, 60)]
+    sent = []
+
+    def select(session, query):
+        assert cellar._body_size(query) <= cellar.SPARQL_BODY_LIMIT
+        sent.append(query)
+        return [query]
+
+    monkeypatch.setattr(cellar, "sparql_select", select)
+    assert cellar._chunked(None, build_query, celexes, cellar.SELECT_CHUNK) == sent
+    assert len(sent) > 1
+    assert "".join(sent).count('"3') >= len(celexes)
+    for celex in (celexes[0], celexes[len(celexes) // 2], celexes[-1]):
+        assert sum(celex in query for query in sent) == 1
+
+
+def test_chunked_still_honours_the_term_count(monkeypatch):
+    sent = []
+    monkeypatch.setattr(cellar, "sparql_select", lambda s, q: sent.append(q) or [])
+    cellar._chunked(None, cellar._consolidations_query, ["32016R0679", "32014R0910", "31995L0046"], 2)
+    assert len(sent) == 2
+
+
+def test_sparql_select_refuses_a_body_over_the_limit():
+    with pytest.raises(AssertionError, match="8192-byte limit"):
+        cellar.sparql_select(None, cellar._consolidations_query(["32016R0679"] * 200))

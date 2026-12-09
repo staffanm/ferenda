@@ -24,7 +24,7 @@ import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 import requests
 
@@ -87,13 +87,27 @@ META_PREDICATES = {CDM + p for p in (
 KEEP_PREDICATES = SELECT_PREDICATES | META_PREDICATES
 
 
+# The AWS load balancer in front of the endpoint answers 403 to a POST body
+# over 8192 bytes (measured 2026-12-09: 8192 bytes passes, 8193 is refused).
+SPARQL_BODY_LIMIT = 8192
+
+
+def _sparql_form(query):
+    return {"query": query, "format": "application/sparql-results+json"}
+
+
+def _body_size(query):
+    return len(urlencode(_sparql_form(query)))
+
+
 def sparql_select(session, query):
-    # POST: the selection/metadata queries pass the year's CELEX in a VALUES
-    # block, far past what a GET URL holds (the endpoint accepts either).
+    # POST: the selection/metadata queries pass many CELEX in a VALUES block,
+    # past what a GET URL holds (the endpoint accepts either).
+    assert _body_size(query) <= SPARQL_BODY_LIMIT, (
+        "SPARQL body of %d bytes is over the endpoint's %d-byte limit"
+        % (_body_size(query), SPARQL_BODY_LIMIT))
     return request(session, "POST", SPARQL, parse_json=True, timeout=120,
-                   data={"query": query,
-                         "format": "application/sparql-results+json"}
-                   )["results"]["bindings"]
+                   data=_sparql_form(query))["results"]["bindings"]
 
 
 # --------------------------------------------------------------------------
@@ -169,8 +183,8 @@ PREFIXES = ("PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> "
             "PREFIX owl: <http://www.w3.org/2002/07/owl#> ")
 XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 XSD_DATE = "http://www.w3.org/2001/XMLSchema#date"
-SELECT_CHUNK = 1000        # CELEX per selection/metadata query
-STREAM_CHUNK = 500         # items per wrapper-resolution query
+SELECT_CHUNK = 1000        # most CELEX per selection/metadata query
+STREAM_CHUNK = 500         # most items per wrapper-resolution query
 
 
 def _literals(values):
@@ -181,13 +195,30 @@ def _uris(values):
     return " ".join("<%s>" % v for v in values)
 
 
+def _fitting(build_query, terms, start, size):
+    """How many of `terms` from `start`, at most `size`, fit in one query body
+    under SPARQL_BODY_LIMIT. The body grows with each term, so a binary search
+    finds the largest count."""
+    low, high = 1, min(size, len(terms) - start)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _body_size(build_query(terms[start:start + middle])) <= SPARQL_BODY_LIMIT:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
 def _chunked(session, build_query, terms, size):
     """Run a VALUES-based query over `terms` in chunks, concatenating the result
-    bindings -- the endpoint takes these by POST, so chunking only keeps a single
-    query (and its result) a sane size."""
+    bindings. A chunk holds at most `size` terms, and fewer when the POST body
+    would pass SPARQL_BODY_LIMIT."""
     rows = []
-    for i in range(0, len(terms), size):
-        rows += sparql_select(session, build_query(terms[i:i + size]))
+    start = 0
+    while start < len(terms):
+        count = _fitting(build_query, terms, start, size)
+        rows += sparql_select(session, build_query(terms[start:start + count]))
+        start += count
     return rows
 
 
