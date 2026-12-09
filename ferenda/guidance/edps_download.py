@@ -220,12 +220,15 @@ def listing_rows(html):
         date = article.select_one(".edps-card-date")
         if date is None:
             raise UpstreamChanged("%s is listed with no date" % href(title))
+        parts = [date.select_one(".%s" % part) for part in ("day", "month", "year")]
+        if None in parts:
+            raise UpstreamChanged("%s is listed with no day, month and year"
+                                  % href(title))
         rows.append({
             "titel": normalize_space(title.get_text()),
             "url": BASE + href(title),
             "antagen": english_date(" ".join(
-                normalize_space(date.select_one(".%s" % part).get_text())
-                for part in ("day", "month", "year"))),
+                normalize_space(part.get_text()) for part in parts if part)),
             "files": [group for group in
                       (_file_group(block) for block in article.select(
                           ".field--name-field-edpb-files > div"))
