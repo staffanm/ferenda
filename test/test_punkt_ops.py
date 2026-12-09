@@ -1,4 +1,4 @@
-"""Exercise the proposed SSH boundary without contacting Docker or production."""
+"""Exercise the SSH boundary for punkt without contacting Docker or production."""
 
 import io
 import json
@@ -28,17 +28,21 @@ def shell():
     return runpy.run_path(str(ROOT / "punkt-shell"))["main"].__globals__
 
 
-@pytest.mark.parametrize("command", ["", "sh", "bash", "status ", " status", "status\n",
-                                     "status; id", "$(id)", "restart nginx --help",
-                                     "restart ferenda --force", "restart db", "restart opensearch",
-                                     "cache-preview", "internal-sftp", "scp -t /tmp/x"])
-def test_shell_denies_unlisted_commands(shell, monkeypatch, command):
+@pytest.mark.parametrize("command, arguments", [
+    ("", ["exec"]), ("status ", ["exec", "status "]), ("status; id", ["exec", "status; id"]),
+    ("restart db", ["exec", "restart db"]), ("lagen all all", ["exec", "lagen all all"]),
+    ("grep -rn 'två ord' /wiki\nrm x", ["exec", "grep -rn 'två ord' /wiki\nrm x"]),
+])
+def test_shell_sends_other_commands_whole_to_the_container_shell(
+        shell, monkeypatch, command, arguments):
     monkeypatch.setattr(shell["sys"], "argv", ["punkt-shell", "-c", "/usr/local/libexec/punkt-shell"])
     monkeypatch.setenv("SSH_ORIGINAL_COMMAND", command)
     execute = Mock()
     monkeypatch.setattr(shell["os"], "execve", execute)
-    assert shell["main"]() == 126
-    execute.assert_not_called()
+    monkeypatch.setattr(shell["os"], "chdir", Mock())
+    shell["main"]()
+    assert execute.call_args.args[1] == [
+        "sudo", "-n", "--", "/usr/local/libexec/punkt-ops", *arguments]
 
 
 @pytest.mark.parametrize("command, arguments", [
@@ -67,7 +71,8 @@ def test_login_shell_rejects_direct_shell_execution(shell, monkeypatch):
 
 
 @pytest.mark.parametrize("arguments", [["status", "extra"], ["restart", "ferenda", "--force"],
-                                      ["restart", "nginx;id"], ["restart"], []])
+                                      ["restart", "nginx;id"], ["restart"], [],
+                                      ["restart", "db"], ["exec", "id", "extra"]])
 def test_root_helper_rechecks_arguments(ops, monkeypatch, arguments):
     monkeypatch.setattr(ops["sys"], "argv", ["punkt-ops", *arguments])
     monkeypatch.setattr(ops["os"], "geteuid", lambda: 0)
@@ -408,3 +413,37 @@ def test_network_filesystem_is_rejected_before_worker(
     with pytest.raises(ValueError, match="local filesystem"):
         ops["guarded_restart"](ferenda_item, io.StringIO())
     worker.assert_not_called()
+
+
+
+@pytest.mark.parametrize("args, argv", [
+    ([], ["/bin/bash"]), (["lagen all all"], ["/bin/bash", "-c", "lagen all all"]),
+])
+def test_exec_runs_bash_with_the_whole_command(ops, args, argv):
+    assert ops["shell_argv"](args) == argv
+
+def test_exec_runs_in_ferenda_as_app_user_without_lock(ops, monkeypatch):
+    item = {"id": "a" * 64, "state": "running"}
+    monkeypatch.setitem(ops, "containers", Mock(return_value={"ferenda": item}))
+    monkeypatch.setattr(ops["os"], "geteuid", lambda: 0)
+    monkeypatch.setattr(ops["os"], "chdir", Mock())
+    monkeypatch.setattr(ops["os"], "open", Mock(side_effect=AssertionError("no lock")))
+    monkeypatch.setattr(ops["syslog"], "syslog", Mock())
+    run = Mock(return_value=subprocess.CompletedProcess([], 3))
+    monkeypatch.setattr(ops["subprocess"], "run", run)
+    monkeypatch.setattr(ops["sys"], "argv", ["punkt-ops", "exec", "lagen all all"])
+    assert ops["main"]() == 3
+    assert run.call_args.args[0] == [
+        "/usr/bin/docker", "--config", "/etc/punkt/docker", "--host",
+        "unix:///var/run/docker.sock", "container", "exec", "--interactive",
+        "--user", "1001:3362", "--workdir", "/app", "a" * 64,
+        "/bin/bash", "-c", "lagen all all"]
+    assert "stdin" not in run.call_args.kwargs
+    assert "capture_output" not in run.call_args.kwargs
+
+
+def test_exec_needs_a_running_ferenda(ops, monkeypatch):
+    monkeypatch.setitem(ops, "containers", Mock(return_value={
+        "ferenda": {"id": "a" * 64, "state": "exited"}}))
+    with pytest.raises(ValueError, match="does not run"):
+        ops["run_in_ferenda"](["/bin/bash"])

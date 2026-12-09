@@ -1,4 +1,4 @@
-# Proposed /etc/ssh/sshd_config.d/00-punkt.conf. NOT APPROVED FOR INSTALLATION.
+# /etc/ssh/sshd_config.d/00-punkt.conf. See docs/operating/agent-access.md.
 Match User punkt
     AuthenticationMethods publickey
     PubkeyAuthentication yes

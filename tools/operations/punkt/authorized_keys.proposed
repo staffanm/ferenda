@@ -1,4 +1,4 @@
-# Public key received from Staffan; fingerprint checked locally. Not installed.
-# SHA256:Pb1Bgpsk05ItpUGJ/tXVnVgkHEIg/9TAPM+f8RthMdM
+# Public key received from Staffan on 2026-12-09; it replaces the key of 2026-12-06.
+# SHA256:nJUItEowobKHNm3p4hHTC/14RF8RsGTkv8/2lVWN6y8
 # A stable source CIDR can later add from="..." after agreement.
-restrict,command="/usr/local/libexec/punkt-shell" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINt1q2fvmHlJjUDnr20vo7HGXR/AhhVwzgz83/rr+NQH punkt@lagen.nu
+restrict,command="/usr/local/libexec/punkt-shell" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH+Jb9ImbRG/aa3Ea2JlhvYbXquDlWHh51mKWisnmedn archer

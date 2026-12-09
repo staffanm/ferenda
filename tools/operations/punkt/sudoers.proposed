@@ -1,4 +1,5 @@
-# Proposed /etc/sudoers.d/punkt. No wildcards or general Docker permission.
+# /etc/sudoers.d/punkt. No general Docker permission. exec runs a shell only
+# inside the ferenda container, as the app user.
 Defaults:punkt env_reset, !setenv
 Defaults:punkt secure_path=/usr/sbin:/usr/bin:/sbin:/bin
-punkt ALL=(root) NOPASSWD: NOSETENV: /usr/local/libexec/punkt-ops status, /usr/local/libexec/punkt-ops restart nginx, /usr/local/libexec/punkt-ops restart matomo, /usr/local/libexec/punkt-ops restart ferenda
+punkt ALL=(root) NOPASSWD: NOSETENV: /usr/local/libexec/punkt-ops status, /usr/local/libexec/punkt-ops restart nginx, /usr/local/libexec/punkt-ops restart matomo, /usr/local/libexec/punkt-ops restart ferenda, /usr/local/libexec/punkt-ops exec, /usr/local/libexec/punkt-ops exec *

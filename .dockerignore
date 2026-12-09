@@ -10,6 +10,7 @@ site
 config.yml
 .env
 .env~
+rsyncd.secrets
 mediawiki-db
 __pycache__
 .pytest_cache

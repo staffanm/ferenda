@@ -1,11 +1,12 @@
 #!/usr/bin/python3 -I
-"""Fixed Docker operations. This is a proposal, not an installed service."""
+"""Fixed Docker operations and a shell in the ferenda container for punkt."""
 
 import fcntl
 import json
 import os
 import re
 import select
+import shlex
 import stat
 import subprocess
 import sys
@@ -32,6 +33,9 @@ STATE_FORMAT = (
     '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
     '"oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}}}'
 )
+# The shell runs in the ferenda container as the app user. The container has
+# no capabilities and no-new-privileges, so it cannot reach the host.
+APP_USER = "1001:3362"
 COOLDOWN = 300
 CONTROL = "/var/lib/ferenda-control"
 GUARD = "/usr/local/libexec/punkt-guard"
@@ -217,15 +221,41 @@ def restart(items, service, lock):
     return {"service": service, "result": "restart-command-completed"}
 
 
+def shell_argv(args):
+    if len(args) > 1:
+        return None
+    return ["/bin/bash", "-c", args[0]] if args else ["/bin/bash"]
+
+
+def run_in_ferenda(argv):
+    """Run argv in the running ferenda container. Output goes to the caller."""
+    item = containers()["ferenda"]
+    if item["state"] != "running":
+        raise ValueError("The ferenda container does not run")
+    return subprocess.run(
+        [*DOCKER, "container", "exec", "--interactive", "--user", APP_USER, "--workdir", "/app",
+         item["id"], *argv],
+        env=ENV, cwd="/", check=False,
+    ).returncode
+
+
 def main():
     command = tuple(sys.argv[1:])
-    if command not in ALLOWED or os.geteuid() != 0:
+    argv = shell_argv(command[1:]) if command[:1] == ("exec",) else None
+    if (command not in ALLOWED and argv is None) or os.geteuid() != 0:
         print("Command denied", file=sys.stderr)
         return 126
     os.umask(0o077)
     os.chdir("/")
     syslog.openlog("punkt-ops", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
-    syslog.syslog(syslog.LOG_NOTICE, "requested: " + " ".join(command))
+    syslog.syslog(syslog.LOG_NOTICE, "requested: " + shlex.join(command))
+    if argv is not None:
+        # A command can run for hours, such as lagen all all. It takes no
+        # operation lock: lagen has its own corpus lock, and status and
+        # restarts must stay usable.
+        code = run_in_ferenda(argv)
+        syslog.syslog(syslog.LOG_NOTICE, f"completed with {code}: " + shlex.join(command))
+        return code
     fd = os.open("/run/punkt-ops.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lock:
         metadata = os.fstat(lock.fileno())

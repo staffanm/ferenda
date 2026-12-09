@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install the restricted Punkt access on the production host. Run as root.
-# See docs/operating/punkt-access.md for the design and for revocation.
+# See docs/operating/agent-access.md for the design and for revocation.
 #
 # The script reads its input files from its own directory:
 #   punkt-shell  punkt-ops  restartguard.py (a copy of ferenda/lib/restartguard.py)
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
-FINGERPRINT="SHA256:Pb1Bgpsk05ItpUGJ/tXVnVgkHEIg/9TAPM+f8RthMdM"
+FINGERPRINT="SHA256:nJUItEowobKHNm3p4hHTC/14RF8RsGTkv8/2lVWN6y8"
 CONTROL=/var/lib/ferenda-control
 APP_UID=1001    # the application user in the container, staffan on the host
 APP_GID=3362    # lagen-nfs
@@ -140,7 +140,8 @@ step "Done"
 sudo -l -U punkt
 cat <<'EOF'
 
-Punkt can now use: status, restart nginx, restart matomo.
+Punkt can now use: status, restart nginx, restart matomo, and any other
+command, which runs in a shell in the ferenda container as the app user.
 'restart ferenda' stays refused until the new image runs with the control mount.
 After that deploy, check the mount with:
 

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Dedicated login shell. Install only after key and command approval."""
+"""Dedicated login shell. punkt-ops checks the fixed commands again as root."""
 
 import os
 import sys
@@ -18,12 +18,12 @@ def main():
     if sys.argv[1:] != ["-c", "/usr/local/libexec/punkt-shell"]:
         return 126
     command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
-    if command not in COMMANDS:
-        print("Command denied", file=sys.stderr)
-        return 126
+    # Any other command runs in a shell in the ferenda container, as the app
+    # user. An empty command gives a shell that reads its commands from stdin.
+    arguments = COMMANDS.get(command) or (("exec", command) if command else ("exec",))
     os.chdir("/")
     os.execve("/usr/bin/sudo", ["sudo", "-n", "--",
-              "/usr/local/libexec/punkt-ops", *COMMANDS[command]], ENV)
+              "/usr/local/libexec/punkt-ops", *arguments], ENV)
 
 
 if __name__ == "__main__":
