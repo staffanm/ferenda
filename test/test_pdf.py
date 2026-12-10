@@ -635,7 +635,7 @@ def test_two_column_mode_keeps_the_title_wide_and_uses_two_text_columns():
     failures = []
     document = weasyprint.HTML(
         string=pdf._paper_html(doc), base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     assert not failures
     mm = 25.4 / 96
     lines = []
@@ -681,7 +681,7 @@ def test_two_column_sfs_table_breaks_between_columns_after_its_opening_text():
     failures = []
     document = weasyprint.HTML(
         string=pdf._paper_html(doc), base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     assert not failures
     mm = 25.4 / 96
     first_page_rows = []
@@ -713,7 +713,7 @@ def test_sfs_tables_use_italic_headers_without_row_rules():
     failures = []
     document = weasyprint.HTML(
         string=pdf._paper_html(doc), base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     assert not failures
     cells = {}
     provisions = []
@@ -749,7 +749,7 @@ def test_article_aside_fragments_mirror_across_pages():
     failures = []
     document = weasyprint.HTML(
         string=html, base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     assert not failures
     mm = 25.4 / 96
     expected = (
@@ -812,7 +812,7 @@ def test_weasy_table_rows_mirror_after_linear_layout():
     failures = []
     document = weasyprint.HTML(
         string=html, base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     pdf._mirror_margin_notes(document)
     assert not failures
     mm = 25.4 / 96
@@ -858,7 +858,7 @@ def test_paper_stylesheet_removes_known_weasyprint_warning_causes(caplog):
     weasyprint.HTML(
         string='<link rel="stylesheet" href="/style.css"><p>Text</p>',
         base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     assert not failures
     assert not [record for record in caplog.records
                 if record.name in ("weasyprint", "fontTools.ttLib.woff2")]
@@ -880,7 +880,7 @@ def test_print_context_references_and_indented_points_keep_their_edges():
     failures = []
     document = weasyprint.HTML(
         string=html, base_url=BASE,
-        url_fetcher=pdf._fetcher(_no_subresource, failures)).render()
+        url_fetcher=pdf._Fetcher(_no_subresource, failures)).render()
     assert not failures
     boxes = {}
     texts = []

@@ -127,7 +127,7 @@ def test_search_fails_visibly_without_opensearch(corpus):
         def search(self, *a, **k):
             raise OpenSearchConnectionError("no cluster")
     mcpmod._index = Down()
-    with pytest.raises(reads.SearchUnavailable, match="unavailable"):
+    with pytest.raises(ToolError, match="unavailable"):
         anyio.run(lambda: mcpmod.search("mord"))
     # and through the server it is a tool error carrying the same reason (the
     # transport turns a ToolError into the client's isError result)
@@ -189,9 +189,9 @@ def test_get_document_full_and_pinpoint(corpus):
     inline = mcpmod.get_document("https://lagen.nu/1962:700#K3P1")
     assert inline["pinpoint"] == "K3P1" and inline["text"] == frag["text"]
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ToolError):
         mcpmod.get_document("https://lagen.nu/1962:700", pinpoint="P999")
-    with pytest.raises(ValueError):
+    with pytest.raises(ToolError):
         mcpmod.get_document("https://lagen.nu/9999:1")
 
 
@@ -234,10 +234,10 @@ def test_get_document_format_json_returns_the_artifact_tree(corpus):
 def test_get_document_format_json_refuses_to_truncate(corpus):
     # a truncated JSON prefix is unparseable -- worse than no answer for the
     # structural processing the format exists for; markdown still truncates
-    with pytest.raises(ValueError, match="max_chars"):
+    with pytest.raises(ToolError, match="max_chars"):
         mcpmod.get_document("https://lagen.nu/1962:700", format="json",
                             max_chars=10)
-    with pytest.raises(ValueError, match="offset"):
+    with pytest.raises(ToolError, match="offset"):
         mcpmod.get_document("https://lagen.nu/1962:700", format="json",
                             offset=10)
     assert mcpmod.get_document("https://lagen.nu/1962:700", format="md",

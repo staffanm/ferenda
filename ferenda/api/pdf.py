@@ -51,7 +51,7 @@ from urllib.parse import unquote, unquote_to_bytes, urlsplit
 import lxml.html
 import weasyprint
 from lxml import etree  # ty: ignore[unresolved-import]  # lxml ships no stubs
-from weasyprint.urls import URLFetcherResponse
+from weasyprint.urls import URLFetcher, URLFetcherResponse
 
 from .. import config
 from ..lib import cachesweep, compress, layout, util
@@ -915,7 +915,7 @@ def render_document(doc, *, subresource, progress=None) -> bytes:
     failures = []
     document = weasyprint.HTML(
         string=_paper_html(doc), base_url=BASE,
-        url_fetcher=_fetcher(subresource, failures)).render()
+        url_fetcher=_Fetcher(subresource, failures)).render()
     _mirror_margin_notes(document)
     data = document.write_pdf()
     # WeasyPrint catches every fetcher exception and lays out without the
@@ -943,20 +943,28 @@ def _data_uri(url):
                                  or "text/plain;charset=US-ASCII"})
 
 
-def _fetcher(subresource, failures):
+class _Fetcher(URLFetcher):
     """A WeasyPrint url_fetcher that never touches the network: assets from
     lib/assets, data: URIs decoded in place, everything else from the
     running app. *Every* failure -- including a URL outside the site's own
     origin, which would violate the "pages load no third-party resource"
     invariant -- is recorded in `failures` before the raise: WeasyPrint
     swallows the exception and renders without the resource, so the record
-    is what lets render_pdf refuse the degraded result."""
-    site = urlsplit(BASE)
+    is what lets render_pdf refuse the degraded result.
 
-    def fetch(url, timeout=None, ssl_context=None):
+    A `URLFetcher` subclass, not a plain function: WeasyPrint 70 reads the
+    fetcher's own `_fail_on_errors` when a fetch raises, so a function
+    turned every failed fetch into an AttributeError."""
+
+    def __init__(self, subresource, failures):
+        super().__init__()
+        self._subresource = subresource
+        self._failures = failures
+
+    def fetch(self, url, headers=None):
         if url.startswith("data:"):     # inline payload, nothing to fetch
             return _data_uri(url)
-        u = urlsplit(url)
+        site, u = urlsplit(BASE), urlsplit(url)
         try:
             if (u.scheme, u.netloc) != (site.scheme, site.netloc):
                 raise ValueError("extern URL hämtas inte: %s" % url)
@@ -970,10 +978,10 @@ def _fetcher(subresource, failures):
                     raise ValueError("ogiltig fontsökväg: %s" % u.path)
                 return URLFetcherResponse(url, body=font.read_bytes(),
                                           headers={"content-type": "font/woff2"})
-            body, mime = subresource(u.path + ("?" + u.query if u.query else ""))
+            body, mime = self._subresource(
+                u.path + ("?" + u.query if u.query else ""))
             return URLFetcherResponse(url, body=body,
                                       headers={"content-type": mime})
         except Exception as exc:
-            failures.append("%s (%s)" % (url, exc))
+            self._failures.append("%s (%s)" % (url, exc))
             raise
-    return fetch

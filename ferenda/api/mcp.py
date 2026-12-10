@@ -27,6 +27,7 @@ from typing import Annotated, Literal, TypedDict
 
 from mcp.server import MCPServer
 from mcp.server.caching import CacheableMethod, CacheHint
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import ConfigDict, Field
@@ -489,11 +490,15 @@ async def search(query: QueryArg, source: SourceArg = None, kind: KindArg = None
     annars null) och fragments (de matchande styckena i dokumentet).
     """
     limit = max(1, min(limit, 50))
-    # a down cluster raises reads.SearchUnavailable, which the SDK returns as
-    # the tool's error result -- a visible failure, never a silently smaller
-    # answer (the old degrade-to-citation-only read as "nothing else exists")
-    res = await reads.search_async(_index, query, source=source, kind=kind,
-                                   limit=limit)
+    # a down cluster is the tool's error result -- a visible failure, never a
+    # silently smaller answer (the old degrade-to-citation-only read as
+    # "nothing else exists"). Only a ToolError carries its text to the client:
+    # since mcp 2.3 any other exception reads "Error executing tool search"
+    try:
+        res = await reads.search_async(_index, query, source=source, kind=kind,
+                                       limit=limit)
+    except (reads.SearchUnavailable, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
     return SearchResults(query=query, total=res["total"],
                          results=[{**r, "id": _hit_id(r)}
                                   for r in _absolute_page_urls(res["results"])])
@@ -582,7 +587,7 @@ def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
     max_chars = max(1, min(max_chars, MAX_CHARS))
     offset = max(0, offset)
     if format == "json" and offset:
-        raise ValueError(
+        raise ToolError(
             "offset is not supported for format='json' -- request a pinpoint "
             "or use format='md'")
     # a fragment in `uri` is a pinpoint too; an explicit `pinpoint` wins
@@ -592,10 +597,10 @@ def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
         try:
             data = reads.document(con, uri + "#" + pinpoint if pinpoint else uri)
         except reads.PinpointNotFound as exc:
-            raise ValueError("%s -- check the pinpoint against a search fragment "
+            raise ToolError("%s -- check the pinpoint against a search fragment "
                              "or a citation anchor" % exc) from exc
     if data is None:
-        raise ValueError("no document %r in the catalog" % uri)
+        raise ToolError("no document %r in the catalog" % uri)
     art, unit = data.pop("artifact"), data.pop("unit")
     if unit:
         body = (json.dumps(unit, ensure_ascii=False) if format == "json"
@@ -608,7 +613,7 @@ def get_document(uri: DocUriArg, pinpoint: PinpointArg = None,
     # prefix is unparseable -- worse than no answer for the structural
     # processing the format exists for (rule:fail-fast)
     if format == "json" and len(body) > max_chars:
-        raise ValueError(
+        raise ToolError(
             "the artifact JSON is %d chars, over max_chars=%d -- raise "
             "max_chars (ceiling %d), request a pinpoint, or use format='md'"
             % (len(body), max_chars, MAX_CHARS))
