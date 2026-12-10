@@ -268,6 +268,21 @@ def test_a_guideline_page_without_a_pdf_is_skipped_with_a_warning(
             in capsys.readouterr().out)
 
 
+def test_a_guideline_page_without_a_series_number_is_skipped_with_a_warning(
+        monkeypatch, capsys):
+    """The joint Commission-EDPB draft on the DMA and the GDPR names no EDPB
+    number in its title or its file name. That one page stopped the whole
+    EDPB download with UpstreamChanged on 2026-12-10."""
+    monkeypatch.setattr(edpb_download, "series_number",
+                        lambda titel, url: None if "joint" in url else "01/2020")
+    records = _edpb_sync_with(monkeypatch, {
+        "1-numbered": "https://www.edpb.europa.eu/x/edpb_guidelines_202001_en.pdf",
+        "2-joint": "https://www.edpb.europa.eu/x/joint_com-edpb_gls_en.pdf"})
+    assert [r["nummer"] for r in records] == ["01/2020"]
+    assert ("2-joint_en states no series number in its title"
+            in capsys.readouterr().out)
+
+
 def test_no_guideline_page_with_a_pdf_is_an_upstream_change(monkeypatch):
     with pytest.raises(UpstreamChanged, match="none of the 2 EDPB riktlinjer"):
         _edpb_sync_with(monkeypatch, {"1-a": None, "2-b": None})

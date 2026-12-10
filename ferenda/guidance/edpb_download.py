@@ -252,11 +252,13 @@ def edpb_sync(root, serie, full=False, only=None, limit=None, delay=0.5):
         number = series_number(english["titel"], english["document"]
                                or published["document"])
         if not number:
-            raise UpstreamChanged("%s states no series number in its title (%r) or its "
-                   "file name -- an unnumbered guidance page is either a "
-                   "WP29 stub, which belongs to the wp scope, or a new "
-                   "shape this harvest has not seen"
-                   % (langs["en"], english["titel"]))
+            # one unnumbered page is the EDPB's own gap, not a new site shape:
+            # the joint Commission-EDPB draft on the DMA and the GDPR carries
+            # no EDPB number in its title or its file name
+            print("edpb %s: %s states no series number in its title (%r) or "
+                  "its file name -- skipped"
+                  % (serie, langs["en"], english["titel"]), flush=True)
+            continue
         record = {
             "basefile": basefile(serie, number), "serie": serie,
             "nummer": number,
