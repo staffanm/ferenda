@@ -51,11 +51,11 @@ STAGES = ["download", "parse", "relate", "index", "dump", "generate"]
 # they get a list of their own under the table instead.
 STALE_AFTER_H = 26        # snapshot-age warning threshold (a daily run + slack)
 
-# How far past its own median a step has to run before the table says so. The
-# old flag fired at 1.5x and said only "slow", which on the live dashboard
-# marked 11 of 19 sources -- a warning that is always on is not a warning. The
-# cell now prints the multiple it measured, so "2.4x median" can be judged.
-SLOW_FACTOR = 2.0
+# A cell whose step last ran longer ago than this is faded: the nightly run
+# no longer runs it for that source (a per-source generate from before the
+# whole-site generate, a one-off harvest), so its outcome is history, not
+# health.
+OLD_AFTER = timedelta(days=7)
 
 # Ledger "sources" that are not sources: the whole-site generate, relate's
 # cross-corpus correspondence pass and an index step that failed before any
@@ -90,41 +90,50 @@ def _page(title, body, *, refresh=None):
     return TPL.shell(title, body, refresh)
 
 
-def _stage_cell(seg, hist, now):
+def _stage_cell(seg, now):
     """One (source, stage) cell from the last ledger segment that ran it, or
-    None when it never has. `hist` is that key's duration history."""
+    None when it never has.
+
+    The cell used to carry "N.Nx median per doc", the step's per-document cost
+    against its own history. A nightly step that redoes 1 of 21,031 documents
+    still pays the scan of all 21,031, so that rate read "16036.5x median" on a
+    healthy step, and it was printed on skipped cells from an older run. The
+    run detail page carries the timings instead."""
     if seg is None:
         return None
     errors, status = seg["errors"], seg["status"]
-    ratio = hist["ratio"] if hist else 0
-    # "ran/total" only where the two count the same things -- how many of this
-    # source's documents did work. `index` counts *units* in `ran` (a document
-    # becomes many searchable units), so forarbete's cell read "6870102/97187",
-    # which looks like a fault and is a ratio. Above total, show total alone and
-    # leave the other number to the tooltip.
     total, ran = seg["total"], seg["ran"]
-    counts = ("%s/%s" % (ran, total) if ran is not None and total is not None
-              and ran <= total else
-              str(total) if total is not None else None)
+    # the step's own words for its two numbers: a download counts what it
+    # found new or changed among what the source lists; `index` counts search
+    # units (a document becomes many), which no document total can sit beside
+    counts = (None if ran is None and total is None else
+              "%s units" % _int(ran) if seg["step"] == "index" and ran is not None else
+              "%s new of %s" % (_int(ran), _int(total))
+              if seg["step"] == "download" and ran is not None and total is not None else
+              "%s of %s" % (_int(ran), _int(total))
+              if ran is not None and total is not None and ran <= total else
+              _int(total if total is not None else ran))
     return {
-        "cls": "fail" if errors else ("stale" if status == "skipped" else "ok"),
+        "cls": "fail" if errors else ("idle" if status == "skipped" else "ok"),
+        "old": now - _parse_iso(seg["t"]) > OLD_AFTER,
         "age": _age(seg["t"], now=now),
         "errors": errors,
+        "run": seg["run"],
         "skipped": status == "skipped",
         "counts": counts,
         # the parse cell's catalog delta, filled by the caller for the sources
         # that catalogue at all. Always present: the template environment is
         # strict, and a key that appears only sometimes is a 500 waiting to fire
         "delta": None,
-        # the multiple, not the word "slow": a bare flag at 1.5x marked 11 of
-        # 19 sources and told the reader nothing about how much. "per doc" says
-        # the comparison is a rate, so a big run is not called slow for being big
-        "slow": ("%.1fx median%s" % (ratio, " per doc" if hist["rate"] else "")
-                 if ratio >= SLOW_FACTOR else None),
         "tip": "%s %s: %.1fs, ran %s of %s, %d errors, last ran %s"
                % (seg["step"], seg["source"], seg["secs"], ran, total, errors,
                   seg["t"]),
     }
+
+
+def _int(n):
+    """A count with a space as thousands separator, as the docs column has."""
+    return "{:,}".format(n).replace(",", " ")
 
 
 def _hue(source):
@@ -231,7 +240,6 @@ def ops_overview():
     errors = runlog.read_errors(ERRORS)
     runs = runlog.read_runs(RUNS)
     segments = runlog.last_segments(RUNS)
-    history = runlog.duration_history(RUNS)
     stats = _source_stats()
     now = datetime.now(timezone.utc)
 
@@ -251,15 +259,17 @@ def ops_overview():
         _index_size()))
 
     # one row per source: every source the catalog knows plus every source the
-    # ledger has run a step for -- a source that parses but catalogues nothing
-    # (remisser) belongs on the health table even with no corpus numbers
-    sources = sorted((set(stats or ()) | {src for _step, src in segments})
+    # ledger has run a pipeline step for -- a source that parses but catalogues
+    # nothing (remisser) belongs on the health table even with no corpus
+    # numbers. Only a pipeline step: `lagen measure a` once left a row "a" of
+    # six empty cells.
+    sources = sorted((set(stats or ()) |
+                      {src for step, src in segments if step in STAGES})
                      - PSEUDO_SOURCES)
 
     def row(src):
         docs, nbytes = (stats or {}).get(src, (None, None))
-        cells = [_stage_cell(segments.get((stage, src)),
-                             history.get((stage, src)), now)
+        cells = [_stage_cell(segments.get((stage, src)), now)
                  for stage in STAGES]
         # the catalog delta, folded into the cell it belongs beside instead of
         # the separate table it was: parse wrote N artifacts, the catalog holds
@@ -278,18 +288,28 @@ def ops_overview():
         STAGES, [row(src) for src in sources],
         {"docs": sum(d for d, _ in stats.values()),
          "size": _human_bytes(sum(b for _, b in stats.values()))}
-        if stats else None))
+        if stats else None, OLD_AFTER.days))
 
     # Everything the per-source table cannot hold: a step outside the common
     # spine (sfs's versions, stats' compute, dv's namedcases), and the two
     # corpus-wide passes that record under a name of their own. Without this the
     # whole-site generate -- which is what actually builds the pages, and shows
     # as an empty cell for every source -- appeared nowhere on the dashboard.
+    # `__cluster__` records only a failure: an index that could not reach the
+    # cluster. Nothing ever clears it, so a cluster that was down for one night
+    # in October stayed red on the page. A later index of any source reached
+    # the cluster, so it supersedes the failure.
+    def superseded(step, src, seg):
+        return src == "__cluster__" and any(
+            other["t"] > seg["t"] for (s, o), other in segments.items()
+            if s == step and o not in PSEUDO_SOURCES)
+
     parts.append(TPL.other_steps([
         {"step": step, "source": src, "pseudo": src in PSEUDO_SOURCES,
-         "cell": _stage_cell(seg, history.get((step, src)), now)}
+         "cell": _stage_cell(seg, now)}
         for (step, src), seg in sorted(segments.items())
-        if step not in STAGES or src in PSEUDO_SOURCES]))
+        if (step not in STAGES or src in PSEUDO_SOURCES)
+        and not superseded(step, src, seg)]))
 
     parts.append(TPL.runs_strip([
         {"outcome": r["status"] if r["ok"] is not False else "errors",

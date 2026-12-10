@@ -133,7 +133,7 @@ def test_editing_disabled_403(ledger, monkeypatch):
 
 # -- /ops overview --------------------------------------------------------
 
-def test_overview_renders_one_table_of_corpus_and_pipeline(client):
+def test_overview_renders_one_table_of_corpus_and_pipeline(client, ledger):
     """Corpus size and pipeline health were two tables keyed by the same
     sources; they are one now, and its cells come from the run ledger."""
     r = client.get("/ops")
@@ -141,8 +141,9 @@ def test_overview_renders_one_table_of_corpus_and_pipeline(client):
     body = r.text
     assert "corpus &amp; pipeline" in body
     assert "sfs" in body and "dv" in body
-    assert "1 err" in body                          # the failing sfs parse cell
-    assert "1 docs failing" in body
+    assert "1 error" in body                        # the failing sfs parse cell
+    assert "/ops/runs/%s" % ledger["bad"] in body   # which links to its run
+    assert "1 document failing" in body
     assert 'http-equiv="refresh"' in body
     # the two old headings are gone, not merely renamed around
     assert "<h2>pipeline health</h2>" not in body
@@ -173,7 +174,9 @@ def test_overview_reads_stage_cells_from_the_ledger_not_the_snapshot(
     for step in ("relate", "index", "dump", "generate"):
         assert "<th>%s</th>" % step in body
     # four filled cells, from a snapshot that does not exist at all
-    assert body.count("9/9") == 4
+    # relate, dump, generate; the tooltips also say "ran 9 of 9"
+    assert body.count('class="cell">9 of 9') == 3
+    assert 'class="cell">9 units' in body          # index counts search units
 
 
 def test_overview_lists_recent_runs(client, ledger):
@@ -248,7 +251,7 @@ def test_a_one_source_step_is_listed_not_given_a_column(tmp_path, monkeypatch,
     body = _login(TestClient(api.app)).get("/ops").text
     assert "versions" not in _health_columns(body)  # not a column
     assert "parse" in _health_columns(body)         # the common spine still is
-    assert "other steps" in body and "4/4" in body  # but its result is shown
+    assert "other steps" in body and "4 of 4" in body  # but its result is shown
 
 
 # -- /ops/runs ------------------------------------------------------------

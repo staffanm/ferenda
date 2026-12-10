@@ -33,9 +33,13 @@
 .cell .age { opacity: .65; font-size: .85em; }
 .cell .note { display: block; font-size: .85em; }
 td.ok { background: color-mix(in srgb, #2ecc71 16%, transparent); }
-td.stale { background: color-mix(in srgb, #f39c12 16%, transparent); }
+td.idle { background: color-mix(in srgb, #888 10%, transparent); }
 td.fail { background: color-mix(in srgb, #e74c3c 26%, transparent); }
 td.none { opacity: .38; }
+td.old { opacity: .45; }
+.legend { margin: .4rem 0 0; padding-left: 1.2rem; font-size: .9rem; }
+.legend li { margin: .15rem 0; }
+.swatch { display: inline-block; padding: 0 .4rem; border-radius: 3px; }
 .warn { color: #c0392b; font-weight: 600; }
 .banner { background: color-mix(in srgb, #e74c3c 12%, transparent);
   border: 1px solid color-mix(in srgb, #e74c3c 55%, transparent);
@@ -79,22 +83,22 @@ td.none { opacity: .38; }
 {#- One checkout's push state: unpushed commits and/or a dirty tree. -#}
 {%- macro _repo_state(label, st) -%}
 <span>{{ label }}
-{%- if st.no_upstream %} no upstream{% if st.dirty %}, <span class="warn">uncommitted</span>{% endif %}
+{%- if st.no_upstream %} no upstream{% if st.dirty %}, <span class="warn">uncommitted changes</span>{% endif %}
 {%- elif st.ahead or st.dirty -%}
 {% if st.ahead %} <span class="warn">{{ st.ahead }} unpushed</span>{% endif %}
 {%- if st.ahead and st.dirty %},{% endif %}
-{%- if st.dirty %} <span class="warn">uncommitted</span>{% endif %}
+{%- if st.dirty %} <span class="warn">uncommitted changes</span>{% endif %}
 {%- else %} up to date{% endif %}</span>
 {%- endmacro -%}
 {%- macro system_line(snapshot_age, failing, version, host, wiki, index_size) -%}
 {#- one line of site health; `wiki` is the checkout the running site commits
     into -- commentaries, annotation layers and source patches alike -#}
 <p class="sysline">
-<span><b>{{ host }}</b> &middot; <code>{{ version[:12] }}</code></span>
-<span>snapshot {{ snapshot_age }}</span>
-<span>{% if failing %}<span class="warn">{{ failing }} docs failing</span>{% else %}no failing docs{% endif %}</span>
-<span>index {{ index_size }}</span>
-{{ _repo_state("lagen-wiki", wiki) }}
+<span title="the machine, and the git commit of the running code"><b>{{ host }}</b> &middot; <code>{{ version[:12] }}</code></span>
+<span title="when a full download or parse of a source last wrote status.json">last full download or parse {{ snapshot_age }}</span>
+<span><a href="/ops/failures">{% if failing %}<span class="warn">{{ failing }} {{ "document" if failing == 1 else "documents" }} failing</span>{% else %}no documents failing{% endif %}</a></span>
+<span>search index {{ index_size }}</span>
+{{ _repo_state("lagen-wiki:", wiki) }}
 </p>
 {%- endmacro -%}
 {#- One health cell: the outcome of the last run of this (source, step). -#}
@@ -102,20 +106,41 @@ td.none { opacity: .38; }
 {%- if cell is none -%}
 <td class="none">&middot;</td>
 {%- else -%}
-<td class="{{ cell.cls }}" title="{{ cell.tip }}"><span class="cell">
-{%- if cell.errors %}<span class="warn">{{ cell.errors }} err</span>
-{%- elif cell.skipped %}skipped
+<td class="{{ cell.cls }}{{ ' old' if cell.old }}" title="{{ cell.tip }}"><span class="cell">
+{%- if cell.errors %}<a class="warn" href="/ops/runs/{{ cell.run }}">{{ cell.errors }} {{ "error" if cell.errors == 1 else "errors" }}</a>
+{%- elif cell.skipped %}no changes
 {%- elif cell.counts %}{{ cell.counts }}
 {%- else %}ok{% endif %}
 <span class="age">{{ cell.age }}</span></span>
 {%- if cell.delta %}<span class="note warn">{{ cell.delta }} not in catalog</span>{% endif -%}
-{%- if cell.slow %}<span class="note">{{ cell.slow }}</span>{% endif -%}
 </td>
 {%- endif -%}
 {%- endmacro -%}
-{%- macro health_table(stages, rows, totals) -%}
+{%- macro health_table(stages, rows, totals, old_days) -%}
 <h2>corpus &amp; pipeline</h2>
 {%- if rows -%}
+<p class="small">One row per source. <b>docs</b> and <b>size</b> are what the
+catalog holds. Each later column is one step of the pipeline, in the order a
+run does them. A cell tells what happened the last time that step ran for that
+source:</p>
+<ul class="legend small">
+<li><span class="swatch" style="background:color-mix(in srgb,#2ecc71 16%,transparent)">green</span>
+the step ran without errors. <b>download</b>: &ldquo;14 new of 3 958&rdquo;
+means the source lists 3 958 documents and 14 of them were new or changed.
+<b>parse</b>, <b>relate</b>, <b>dump</b>, <b>generate</b>: &ldquo;8 of 8 717&rdquo;
+means the step did work on 8 of the source's 8 717 documents. The others had
+not changed. <b>index</b>: the number of search units written; one document
+gives many units.</li>
+<li><span class="swatch" style="background:color-mix(in srgb,#888 10%,transparent)">grey</span>
+<b>no changes</b>: nothing new came from the step before, so this step had no work.
+This is normal.</li>
+<li><span class="swatch" style="background:color-mix(in srgb,#e74c3c 26%,transparent)">red</span>
+the step had errors. Click the count to open that run and read the errors.</li>
+<li>faded: the step last ran more than {{ old_days }} days ago, so the nightly
+run no longer runs it for that source. &middot; means it never ran here.</li>
+<li>&ldquo;N not in catalog&rdquo; under parse: parse wrote N more documents
+than the catalog holds.</li>
+</ul>
 <table>
 <thead><tr><th>source</th><th class="num">docs</th><th class="num">size</th>
 {% for s in stages %}<th>{{ s }}</th>{% endfor %}</tr></thead>
@@ -132,9 +157,6 @@ td.none { opacity: .38; }
 <td class="num"><b>{{ totals.size }}</b></td><td colspan="{{ stages | length }}"></td></tr>
 {%- endif -%}
 </tbody></table>
-<p class="small">Each cell is the last run of that step for that source: its
-counts (ran/total where the step reports them), how long ago, and any error
-count. A source with no cell has never run that step here.</p>
 {%- else -%}
 {{ empty("nothing to report yet -- no catalog and no runs.") }}
 {%- endif -%}
@@ -149,16 +171,21 @@ count. A source with no cell has never run that step here.</p>
 {{ _cell(r.cell) }}</tr>
 {%- endfor -%}
 </tbody></table>
-<p class="small">Work the per-source table cannot hold: one source's own extra
-stage (sfs's consolidated <code>versions</code>, stats' <code>compute</code>),
-an occasional manual harvest, and the corpus-wide passes &mdash;
-<code>generate</code> over the whole site and relate's cross-corpus
-correspondence &mdash; which belong to no single source.</p>
+<p class="small">Steps that are not columns in the table above. Some are one
+source's own extra step, such as sfs's <code>versions</code> or stats'
+<code>compute</code>. Some are manual actions that someone ran once. The rows
+marked <b>whole corpus</b> run once for all sources: <code>generate</code>
+builds every page of the site, and <code>relate</code> computes the
+correspondence between sources. The colours mean the same as above.</p>
 {%- endif -%}
 {%- endmacro -%}
 {%- macro runs_strip(chips) -%}
 <h2>recent runs</h2>
 {%- if chips -%}
+<p class="small">Each chip is one <code>lagen</code> command: when it started,
+what it did and on which machine. Green: no errors. Red: errors. Blue: still
+running. Orange: stopped before the end. Click a chip for its timings and
+errors.</p>
 <div class="strip">
 {%- for c in chips -%}
 <a class="chip {{ c.outcome }}" href="/ops/runs/{{ c.run }}" title="{{ c.tip }}">
