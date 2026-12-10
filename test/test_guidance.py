@@ -235,6 +235,44 @@ def test_a_wp29_stub_page_publishes_no_document():
     assert page["titel"] == "Dataskyddsombud"
 
 
+def _edpb_sync_with(monkeypatch, documents):
+    """Run `edpb_sync` over English-only guideline pages, one per entry of
+    `documents` (slug -> the page's PDF or None), and return the records it
+    hands to the record walk."""
+    base = "https://www.edpb.europa.eu/documents/guideline/"
+    sitemap = "".join("<loc>%s%s_en</loc>" % (base, slug) for slug in documents)
+    monkeypatch.setattr(edpb_download, "_sitemap_page", lambda *a: sitemap)
+    monkeypatch.setattr(edpb_download, "open_session", lambda *a: None)
+    monkeypatch.setattr(edpb_download, "fetcher", lambda *a, **k: None)
+    monkeypatch.setattr(edpb_download, "_fetch_page", lambda session, url, lang, delay: {
+        "titel": "Guidelines 0%s/2020 on something" % url[len(base)],
+        "antagen": None, "version": None, "konsultation_url": None,
+        "amnesord": [], "document": documents[url[len(base):-3]]})
+    walked = []
+    monkeypatch.setattr(edpb_download, "walk_records",
+                        lambda root, pending, **k: walked.extend(pending))
+    edpb_download.edpb_sync("/nonexistent", "riktlinjer", delay=0)
+    return [record for record, _ in walked]
+
+
+def test_a_guideline_page_without_a_pdf_is_skipped_with_a_warning(
+        monkeypatch, capsys):
+    """The second EDPB page for Guidelines 1/2020 offers only the 2020
+    consultation draft, named without a language suffix. That one page
+    stopped the whole EDPB download with UpstreamChanged on 2026-12-10."""
+    records = _edpb_sync_with(monkeypatch, {
+        "1-with-pdf": "https://www.edpb.europa.eu/x/edpb_guidelines_202001_en.pdf",
+        "2-without-pdf": None})
+    assert [r["nummer"] for r in records] == ["01/2020"]
+    assert ("2-without-pdf_en publishes no PDF in either language -- skipped"
+            in capsys.readouterr().out)
+
+
+def test_no_guideline_page_with_a_pdf_is_an_upstream_change(monkeypatch):
+    with pytest.raises(UpstreamChanged, match="none of the 2 EDPB riktlinjer"):
+        _edpb_sync_with(monkeypatch, {"1-a": None, "2-b": None})
+
+
 # --------------------------------------------------------------------------
 # the series number
 # --------------------------------------------------------------------------

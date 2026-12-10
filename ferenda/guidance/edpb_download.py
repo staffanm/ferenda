@@ -228,6 +228,7 @@ def edpb_sync(root, serie, full=False, only=None, limit=None, delay=0.5):
                                    for n in range(1, SITEMAP_PAGES + 1))
     wp29_slugs = {wp.page for wp in WP29} | WP29_DUPLICATE_PAGES
     pending = []
+    read = without_pdf = 0
     for (kind, slug), langs in sorted(pages.items()):
         if kind != doctype or "https://www.edpb.europa.eu/documents/%s/%s" \
                 % (kind, slug) in wp29_slugs:
@@ -235,9 +236,16 @@ def edpb_sync(root, serie, full=False, only=None, limit=None, delay=0.5):
         english = _fetch_page(session, langs["en"], "en", delay)
         swedish = (_fetch_page(session, langs["sv"], "sv", delay)
                    if "sv" in langs else None)
+        read += 1
         published = swedish if swedish and swedish["document"] else english
         if not published["document"]:
-            raise UpstreamChanged("%s publishes no PDF in either language" % langs["en"])
+            # one page without a PDF in its language is the EDPB's own gap:
+            # the second page for Guidelines 1/2020 offers only the 2020
+            # consultation draft, named without a language suffix
+            without_pdf += 1
+            print("edpb %s: %s publishes no PDF in either language -- skipped"
+                  % (serie, langs["en"]), flush=True)
+            continue
         # identity off the *English* page: it always states the number, and the
         # Swedish one sometimes drops it (the Swedish page for Guidelines 8/2022
         # is titled "Riktlinjer om fastställande av ansvarig tillsynsmyndighet…")
@@ -263,6 +271,9 @@ def edpb_sync(root, serie, full=False, only=None, limit=None, delay=0.5):
         }
         pending.append((record, fetcher(session, published["document"],
                                         timeout=180)))
+    if read and without_pdf == read:
+        raise UpstreamChanged("none of the %d EDPB %s pages publishes a PDF in "
+                              "either language" % (read, serie))
     return walk_records(
         root, select_pending(pending, only,
                              "the EDPB index carries no document %s"),
