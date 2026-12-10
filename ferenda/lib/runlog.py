@@ -353,6 +353,16 @@ def read_errors(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+def errors_by_run(data):
+    """The store's entries grouped by the run that recorded them: {run:
+    [(key, entry), ...]} in key order. An entry is the latest outcome of its
+    key, so a run lists only the failures no later run has overwritten."""
+    out = {}
+    for key in sorted(data):
+        out.setdefault(data[key]["run"], []).append((key, data[key]))
+    return out
+
+
 def apply_outcomes(path, source, errors, done, run, t=None, *,
                    tb_cap=TB_CAP, sample_limit=SAMPLE_LIMIT):
     """Fold one action's outcomes into the store: delete the entry for every

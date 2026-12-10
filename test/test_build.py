@@ -1330,6 +1330,37 @@ def test_dv_harvest_fails_the_run_when_the_namedcases_refresh_fails(
     assert ("download", "dv", "errors") in steps
 
 
+def test_a_failed_harvest_is_listed_under_its_run(wire, tmp_path, capsys):
+    """A harvest failure reaches errors.json and `lagen all runs`.
+
+    It used to reach only the traceback on stderr, which the nightly cron
+    writes to a log on the host. The ledger said "download sfs: 1 error(s)"
+    and nothing a reader inside the container could open said why."""
+    calls = []
+
+    def harvest(scopes):
+        calls.append(scopes)
+        if len(calls) == 1:
+            raise requests.exceptions.ConnectTimeout("upstream timed out\nsecond line")
+        return (1, 0)
+
+    wire(Source("syn_fail", lambda: [], {}, harvest=harvest,
+                origin="http://example.com"))
+    with pytest.raises(SystemExit):
+        build.main(["all", "download", "-j1"])
+    entry = runlog.read_errors(freshness.ERRORS)["syn_fail/download/all"]
+    assert entry["error"].startswith("ConnectTimeout: upstream timed out")
+    assert "harvest" in entry["traceback"]
+
+    capsys.readouterr()
+    build.main(["all", "runs", "1"])
+    assert ("    syn_fail/download/all: ConnectTimeout: upstream timed out\n"
+            in capsys.readouterr().out)
+
+    build.main(["all", "download", "-j1"])     # the next harvest succeeds
+    assert runlog.read_errors(freshness.ERRORS) == {}
+
+
 def _raise_request_error(*_args, **_kwargs):
     raise requests.exceptions.ConnectionError("HD's list is unreachable")
 

@@ -66,8 +66,21 @@ work while a run goes on.
 The SSH connection stays open until the command ends. `lagen all all` can
 take four hours or more. If the connection breaks, the output is lost.
 The process in the container can continue without anyone seeing it.
-Send the output of a long job to a log file under `/app/site/data`, for
-example `lagen all all > /app/site/data/agent-run.log 2>&1`.
+Send the output of a long job to a log file under `/app/site/data/logs`, for
+example `lagen all all > /app/site/data/logs/agent-run.log 2>&1`.
+
+### Why a nightly run failed
+
+- `lagen all runs 3` lists the last three runs. Under each run it lists the
+  failures that no later run has healed. A failed download shows as
+  `<source>/download/all: <error>`.
+- `/app/site/data/.build/errors.json` holds each failure with the tail of
+  its traceback.
+- The nightly cron writes all output of `lagen all all` to
+  `/app/site/data/logs/lagen-nightly.log`. Output from before 2026-12-10 is in
+  `~/lagen-nightly.log` on the host, which the agent cannot read.
+  `/app/site/data/logs/lagen-nightly-2026-12-10.log` holds the run of that
+  night.
 
 ### Restarts
 

@@ -730,6 +730,9 @@ def main(argv=None):
             lease.release()
 
 
+RUNS_ERRORS_SHOWN = 20          # errors.json lines under one run in `runs`
+
+
 def _cmd_runs(limit):
     """`lagen all runs [N]`: print the newest N run summaries from the ledger
     (neither a stage nor a source action, so intercepted before the dispatch loop
@@ -740,12 +743,21 @@ def _cmd_runs(limit):
     if not runs:
         print("no runs recorded yet (%s)" % freshness.RUNS)
         return
+    failures = runlog.errors_by_run(runlog.read_errors(freshness.ERRORS))
     for r in runs:
         secs = "%.1fs" % r["secs"] if r["secs"] is not None else "-"
         print("%s  %-8s %9s  %2d seg  %d err  %s"
               % (r["run"], r["status"], secs, r["segments"], r["errors"],
                  " ".join(r["argv"]) if r["argv"] else
                  "(command line lost -- pruned by a concurrent run)"))
+        # errors.json keeps only each key's latest outcome, so a failure that a
+        # later run healed or failed again is listed under that later run
+        found = failures.get(r["run"], [])
+        for key, entry in found[:RUNS_ERRORS_SHOWN]:
+            print("    %s: %s" % (key, entry["error"].partition("\n")[0]))
+        if len(found) > RUNS_ERRORS_SHOWN:
+            print("    ... and %d more in %s"
+                  % (len(found) - RUNS_ERRORS_SHOWN, freshness.ERRORS))
 
 
 ERRORS_DEFAULT_LIMIT = 50       # `lagen all errors` with no argument

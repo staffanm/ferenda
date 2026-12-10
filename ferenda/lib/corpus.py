@@ -758,6 +758,9 @@ def _harvest_counts(result):
     return seen, changed
 
 
+HARVEST_KEY = "all"     # errors.json basefile of a full discovery harvest
+
+
 def _run_harvest(source, scopes):
     """Run one source's bulk discovery harvest, banner and ledger segment
     included; True when it failed. `scopes` narrows the sweep to named
@@ -768,6 +771,9 @@ def _run_harvest(source, scopes):
     if source.origin and not source.self_banner:
         label = "%s %s" % (name, "/".join(scopes)) if scopes else name
         util.harvest_start("%s download" % label, source.origin)
+    # the errors.json key of a harvest failure: the harvest has no basefile,
+    # so the scopes it swept stand in for one ("sfs/download/all")
+    key = "/".join(scopes) or HARVEST_KEY
     t0 = time.perf_counter()
     try:
         # every source computed "N seen, M changed" and printed it; the ledger
@@ -776,10 +782,16 @@ def _run_harvest(source, scopes):
         seen, changed = _harvest_counts(source.harvest(scopes))
         freshness._emit_segment("download", name, time.perf_counter() - t0,
                       total=seen, ran=changed, status="ok")
-    except Exception:  # noqa: BLE001 — per-source resilience point: one source's harvest failure must not abort the remaining sources; printed + nonzero exit at end (rule:no-catch-log-continue)
+        freshness._apply_outcomes(name, [], [("download", key)])
+    except Exception as e:  # noqa: BLE001 — per-source resilience point: one source's harvest failure must not abort the remaining sources; printed + nonzero exit at end (rule:no-catch-log-continue)
         traceback.print_exc()
         freshness._emit_segment("download", name, time.perf_counter() - t0,
                       status="errors", errors=1)
+        # the traceback above goes to the cron log on the host, which a reader
+        # of the ledger (`lagen all runs`, an agent in the container) cannot see
+        freshness._apply_outcomes(name, [(
+            "download", key, "%s: %s" % (type(e).__name__, e),
+            traceback.format_exc())], [])
         return True
     return False
 

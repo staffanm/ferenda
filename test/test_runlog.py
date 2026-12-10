@@ -339,3 +339,13 @@ def test_a_run_whose_start_a_concurrent_prune_ate_is_damaged_not_fatal(tmp_path)
     assert headless["errors"] == 2 and headless["sources"] == ["dv"]
     assert runlog.run_detail(path, "20260724T071444.323709Z-2206569")["status"] \
         == "damaged"
+
+
+def test_errors_by_run_groups_entries_by_their_run():
+    data = {"b/parse/2": {"error": "E2", "run": "r1"},
+            "a/download/all": {"error": "E1", "run": "r1"},
+            "c/parse/3": {"error": "E3", "run": "r2"}}
+    assert runlog.errors_by_run(data) == {
+        "r1": [("a/download/all", data["a/download/all"]),
+               ("b/parse/2", data["b/parse/2"])],
+        "r2": [("c/parse/3", data["c/parse/3"])]}

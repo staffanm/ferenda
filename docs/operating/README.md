@@ -651,8 +651,13 @@ lagen all runs [N]        # recent runs from the ledger
 
 A `rebuild`/`all` run that exits non-zero prints a closing summary naming
 which step(s) failed and, where recorded, the per-basefile error — since that
-detail otherwise scrolls off screen long before a multi-hour run ends. Full
+detail otherwise scrolls off screen long before a multi-hour run ends. A failed
+harvest is recorded too, under the key `<source>/download/all` (or the scopes
+it swept). `lagen all runs [N]` lists these errors under each run. Full
 tracebacks are still `/ops/failures` or `/ops/runs/{id}` (§6).
+
+The nightly log lives in the data folder (`/app/site/data/logs/` in the
+container), so an agent with the container shell can read it.
 
 ## 6. Operations
 
@@ -767,7 +772,7 @@ deploy instead of being deleted; one older than an hour is removed as stale.
 The same push does **not** fold in data. `staffan`'s crontab does that, as
 three inlined `docker compose exec` lines:
 
-    0  0 * * *   lagen all all --ignore-code-changes   -> ~/lagen-nightly.log
+    0  0 * * *   lagen all all --ignore-code-changes   -> /mnt/forstor/ferenda/logs/lagen-nightly.log
     0 14 * * 0   lagen all compact                     -> ~/lagen-compact.log
     0  6 1 * *   lagen foreskrift download --force     -> ~/lagen-foreskrift-full.log
 
