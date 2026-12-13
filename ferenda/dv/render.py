@@ -63,9 +63,10 @@ def _dv_walk(nodes, site, doc_uri, toc, rail, court=None, ruling="avgörande",
     are transparent wrappers whose own `<h2>` leaves carry the section titles,
     and prose leaves render as ordinary paragraphs. `state` threads the running
     facsimile page across the recursion (a verdict parsed from its PDF tags each
-    block with a page; a button is emitted at every page change)."""
+    block with a page; a button is emitted at every page change) and whether the
+    artifact offers a facsimile at all (a redacted verdict does not)."""
     if state is None:
-        state = {"page": None}
+        state = {"page": None, "facsimile": False}
     # every court this record has an instance for. The source ends an
     # instance by naming the one that heard the appeal next ('Hovrätten över
     # Skåne och Blekinge' closing the tingsrätt's domslut), which then reads
@@ -96,7 +97,7 @@ def _dv_walk(nodes, site, doc_uri, toc, rail, court=None, ruling="avgörande",
         if id(n) in skip:
             continue
         pg = n.get("page")
-        if pg and pg != state["page"]:
+        if pg and state["facsimile"] and pg != state["page"]:
             state["page"] = pg
             out.append(page_marker(doc_uri, pg))
         if t == "instans":
@@ -169,7 +170,9 @@ def render(art, site):
     # walked as nested sections; a flat legacy record has no structural wrappers,
     # so the same walk renders it as a plain paragraph sequence
     structure = Markup(_dv_walk(art.get("structure", []), site, art["uri"],
-                                toc, rail, ruling=_dv_ruling_word(art)))
+                                toc, rail, ruling=_dv_ruling_word(art),
+                                state={"page": None,
+                                       "facsimile": "facsimile_pdf" in art}))
     rail.add_document()
     return ENV.get_template("dv.html").render(page_context(
         title, "Rättsfall", doc_meta(meta, art.get("source_url")),

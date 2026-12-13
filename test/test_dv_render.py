@@ -79,3 +79,26 @@ def test_a_trailing_delmal_does_not_unmark_the_deciding_court():
         _instans("Högsta domstolen", _rubrik("DOMSKÄL")),
         {"type": "delmal", "ordinal": "II", "children": [_rubrik("Mål II")]}])
     assert html.count("instans-lower") == 1
+
+
+# --- a redacted verdict offers no page facsimile -----------------------------
+#
+# A redaction patch reaches the parsed text only. The court's PDF still prints
+# the removed name, so parse stamps no `facsimile_pdf` on a redacted verdict,
+# and the walk then emits no "Original" page tab pointing at it.
+
+def _pages_walk(facsimile):
+    con = sqlite3.connect(":memory:")
+    con.executescript(catalog.SCHEMA)
+    site = page.Site(con, set())
+    return dv_render._dv_walk(
+        [{"type": "stycke", "text": ["Ett."], "page": 1},
+         {"type": "stycke", "text": ["Två."], "page": 2}],
+        site, "https://lagen.nu/dom/x", page.Toc(),
+        page.Rail(site, "https://lagen.nu/dom/x"),
+        state={"page": None, "facsimile": facsimile})
+
+
+def test_page_tabs_follow_the_facsimile():
+    assert _pages_walk(True).count("/api/v1/facsimile") == 2
+    assert "/api/v1/facsimile" not in _pages_walk(False)

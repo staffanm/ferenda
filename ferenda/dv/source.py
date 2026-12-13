@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import requests
 
-from ..lib import casenaming, casenumbers, compress, freshness, layout, util
+from ..lib import casenaming, casenumbers, compress, freshness, layout, patch, util
 from ..lib import stage as protocol
 from ..lib.datasets import NAMEDCASES
 from ..lib.errors import SkipDocument
@@ -257,9 +257,12 @@ def dv_parse_run(basefile):
     # the pure catalog reads it off the artifact without recomputing (the naming
     # grammar itself lives in lib.casenaming, read identically by page + catalog)
     art["label"] = casenaming.case_label(art)
-    if pdf:
+    if pdf and not patch.find_patch("dv", basefile)[1]:
         # the raw verdict's own PDF, data_root-relative, so the /api/v1/facsimile
-        # resolver can rasterize its pages for the inline page-facsimile buttons
+        # resolver can rasterize its pages for the inline page-facsimile buttons.
+        # A redaction reaches only the parsed text: the PDF still prints what it
+        # removes, so a redacted verdict offers no facsimile (and the resolver,
+        # which reads this field, serves none -- not even a cached page)
         art["facsimile_pdf"] = str(util.store_relpath(pdf, layout.DATA))
     if av.referat:
         art["ursprunglig_dom"] = dv_original_verdicts(basefile)
