@@ -3,7 +3,7 @@
 import gzip
 import json
 
-from ferenda.lib import dump, freshness, layout
+from ferenda.lib import compress, dump, freshness, layout, util
 
 
 def _artifact(tmp_path, name, obj):
@@ -135,3 +135,23 @@ def test_version_artifacts_reads_sidecars_and_skips_unindexed_files(tmp_path, mo
 
     assert layout.version_artifacts("sfs") == [v1]
     assert layout.version_artifacts("eurlex") == [ev1]
+
+
+def test_streamed_lines_match_a_json_round_trip_across_block_boundaries(tmp_path, monkeypatch):
+    # tiny blocks cut keys, escapes and ": " in values; the line must still be
+    # exactly the compact JSON, read from a brotli artifact without a parse
+    obj = {"uri": "https://lagen.nu/prop/1979/80:100",
+           'k\\"ey: z': {"a": [1, 2.5, None, True, {}, []]},
+           "text": ['he said \\"x\\": y', "a\": b", "–§ å", "\\\\"],
+           "body": [{"n": i, "t": "x" * i} for i in range(50)]}
+    p = tmp_path / "big.json"
+    compress.write_bytes(p, util.json_canonical(obj).encode())
+    assert compress.resolve(p).name == "big.json.br"
+    monkeypatch.setattr(dump, "BLOCK", 7)
+    out = tmp_path / "o.ndjson.gz"
+    assert dump.dump_source([p], out) == 1
+    with gzip.open(out, "rb") as fh:
+        # what the dump wrote before it streamed: a parse and a compact re-dump
+        assert fh.read() == (json.dumps(json.loads(compress.read_bytes(p)),
+                                        ensure_ascii=False, separators=(",", ":"))
+                             + "\n").encode()

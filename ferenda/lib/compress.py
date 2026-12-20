@@ -254,6 +254,41 @@ def read_bytes(path: Path | str) -> bytes:
     return decompress_bytes(data, encoding) if encoding else data
 
 
+def iter_blocks(path: Path | str, size: int = 1 << 20):
+    """The decompressed content behind a logical `path`, in blocks of at most
+    `size` bytes, so a reader of a large file holds one block and not the
+    file. Raises `FileNotFoundError` if no variant is on disk."""
+    resolved = resolve(path)
+    if resolved is None:
+        raise FileNotFoundError(str(path))
+    encoding = ENCODING_FOR.get(_variant_suffix(resolved))
+    if encoding == "gzip":
+        with _gzip.open(resolved, "rb") as fh:
+            while block := fh.read(size):
+                yield block
+        return
+    with open(resolved, "rb") as fh:
+        if encoding is None:
+            while block := fh.read(size):
+                yield block
+            return
+        assert encoding == "br", encoding
+        decoder = brotli.Decompressor()
+        while data := fh.read(size):
+            yield decoder.process(data, output_buffer_limit=size)
+            # a full output buffer leaves output behind; drain it with empty
+            # input before the decoder takes more (the brotli API contract)
+            while not decoder.can_accept_more_data():
+                yield decoder.process(b"", output_buffer_limit=size)
+        # the input is all in; what the decoder still holds comes out with
+        # empty input, and a stream that stops giving before its end is cut
+        while not decoder.is_finished():
+            block = decoder.process(b"", output_buffer_limit=size)
+            if not block:
+                raise ValueError("truncated brotli stream: %s" % resolved)
+            yield block
+
+
 def read_text(path: Path | str, encoding: str = "utf-8") -> str:
     return read_bytes(path).decode(encoding)
 
