@@ -107,3 +107,12 @@ def test_fi_deep_harvest_fills_a_historical_gap_without_refetching_held_document
     assert record["files"]["regulation"]["url"] == PDF_URL
     assert all(compress.stat(path).st_mtime_ns == stamp for path, stamp in held)
     assert not compress.read_json(tmp_path / "fffs" / ".watermark.json")["dirty"]
+
+
+def test_a_link_that_reads_as_the_bare_file_name_is_the_regulation():
+    # sok-fffs/1996/199618/ (2026-12-21); a promemoria's name is not enough
+    def link(text, name):
+        return BeautifulSoup('<a href="/contentassets/x/%s">%s</a>' % (name, text), "lxml").a
+    assert agencies.fi_classify(link("FFFS9618.pdf", "fffs9618.pdf"), "fffs", "1996", "18") \
+        == ("regulation", "1996", "18")
+    assert agencies.fi_classify(link("Missivbrev", "fffs0420_missiv.pdf"), "fffs", "2004", "20") is None

@@ -148,8 +148,14 @@ def fi_enumerate(session, agency):
 def fi_classify(a, fs, base_ars, base_lop):
     """`classify_file`, reading FI's links as FFFS whatever samling the document
     is in: FI labels every file so, and "FFFS 1987:22" on the page of BFFS
-    1987:22 (bffs8722.pdf) would otherwise leave that act with no text."""
-    return classify_file(a, "fffs", base_ars, base_lop)
+    1987:22 (bffs8722.pdf) would otherwise leave that act with no text. A link
+    may also read as the bare file name ("FFFS9618.pdf"), year and number run
+    together."""
+    role = classify_file(a, "fffs", base_ars, base_lop)
+    if role is None and harvest.filename(a["href"]).lower() == "fffs%s%02d.pdf" % (
+            base_ars[2:], int(base_lop)):
+        return ("regulation", base_ars, base_lop)
+    return role
 
 
 FFFS = Agency(
