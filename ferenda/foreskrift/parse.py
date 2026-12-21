@@ -49,6 +49,7 @@ from ..lib.pdftext import (
     RE_KAP_MARK,
     RE_PARA_MARK,
     Para,
+    SWEDISH_OCR_LANG,
     needs_ocr,
     ocr_pdf,
     ocr_text_pages,
@@ -1875,7 +1876,7 @@ def _pages(path, patch_key=None, identifier=None, fs=None):
     pages = list(pdf_pages(path, patch_key, hidden=True, **kwargs))
     if not needs_ocr(path, pages):
         return pages
-    return ocr_text_pages(ocr_pdf(path, "swe"), "swe", patch_key)
+    return ocr_text_pages(ocr_pdf(path, SWEDISH_OCR_LANG), SWEDISH_OCR_LANG, patch_key)
 
 
 def _repair_ocr_text(text):

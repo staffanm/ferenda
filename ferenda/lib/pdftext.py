@@ -233,6 +233,17 @@ def pdf_intermediate(pdf_path):
     return pdftohtml_xml(pdf_path).decode("utf-8", "replace")
 
 
+# The Swedish OCR model. Stock ``swe`` cannot output ``§`` (no such
+# character in its unicharset); ``swe_legal_sign`` is a fine-tune of
+# ``tessdata_best/swe`` on riksdagen propositions that can, and reads
+# better overall (see handover-ocr-section-sign/finetune/benchmark.py).
+# It ships as an integer model beside this file so the build does not
+# depend on a system tessdata install; ocrmypdf inherits the
+# ``TESSDATA_PREFIX`` set below and finds it there.
+SWEDISH_OCR_LANG = "swe_legal_sign"
+LOCAL_TESSDATA = Path(__file__).parent / "tessdata"
+
+
 def ocr_pdf(path, lang, dest=None):
     """OCR a scanned PDF (no recoverable text layer) into a cached hidden
     sidecar, returning its path. Cached beside the source as
@@ -269,10 +280,13 @@ def ocr_pdf(path, lang, dest=None):
     # (exit 2: the remissvar sou/2024:63 uppsala-universitet-juridiska-
     # institutionen and sou/2020:54 radda-barnen). The sidecar is read for its
     # text only and never served, and the signed original stays untouched.
+    env = os.environ
+    if lang == SWEDISH_OCR_LANG:
+        env = dict(os.environ, TESSDATA_PREFIX=str(LOCAL_TESSDATA))
     restartguard.run(["ocrmypdf", "--quiet", "--force-ocr", "--continue-on-soft-render-error",
                     "--invalidate-digital-signatures",
                     "--tesseract-timeout", "900", "-l", lang, str(path), str(partial)],
-                   check=True, capture_output=True)
+                   check=True, capture_output=True, env=env)
     os.replace(partial, cached)
     return cached
 
@@ -321,7 +335,7 @@ def ocr_text_pages(ocr_path, lang, patch_key=None):
     (`ocr_section_signs`). The one reader of OCR output, so no source can read
     it without the repair."""
     pages = pdf_pages(str(ocr_path), patch_key, hidden=True)
-    if "swe" not in lang.split("+"):
+    if not any(part.startswith("swe") for part in lang.split("+")):
         return list(pages)
     return [(pageno, [replace(line, text=ocr_section_signs(line.text),
                               runs=[replace(run, text=ocr_section_signs(run.text))
@@ -630,7 +644,7 @@ def needs_ocr(pdf_path, pages):
                >= SCAN_COVER_MIN * area for im in page.findall("image"))
 
 
-def pages_with_ocr(pdf_path, patch_key=None, lang="swe"):
+def pages_with_ocr(pdf_path, patch_key=None, lang=SWEDISH_OCR_LANG):
     """(pageno, [Line]) per page, OCR'ing first when the PDF has no readable
     text.
 

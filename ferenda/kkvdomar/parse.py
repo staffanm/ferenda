@@ -42,6 +42,7 @@ from ..lib.errors import SkipDocument
 from ..lib.lagrum import ALL_PARSE_TYPES, sfs_parser
 from ..lib.pdftext import (
     join_across_pages,
+    SWEDISH_OCR_LANG,
     ocr_pdf,
     ocr_text_pages,
     page_paragraphs,
@@ -128,7 +129,7 @@ def pages(path, patch_key):
     only when no page has text."""
     read = pages_with_ocr(path, patch_key)
     if read and not read[0][1]:
-        read = ocr_text_pages(ocr_pdf(path, "swe"), "swe", patch_key)
+        read = ocr_text_pages(ocr_pdf(path, SWEDISH_OCR_LANG), SWEDISH_OCR_LANG, patch_key)
     return read
 
 

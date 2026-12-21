@@ -71,7 +71,7 @@ from ..lib.harvest import (
 )
 from ..lib.malnummer import COURT_PHRASES
 from ..lib.net import HARVESTER_TRANSPORT, open_session, request
-from ..lib.pdftext import ocr_pdf, pdf_first_page_text
+from ..lib.pdftext import SWEDISH_OCR_LANG, ocr_pdf, pdf_first_page_text
 from ..lib.util import href, normalize_space, record_path, swedish_date
 
 BASE = "https://information.konkurrensverket.se"
@@ -359,7 +359,7 @@ def read_appeals(session, root, snapshot, delay):
             compress.write_download(pdf, data)
             text = pdf_first_page_text(pdf, pages=2)
             if not text:
-                text = pdf_first_page_text(ocr_pdf(pdf, "swe"), pages=2)
+                text = pdf_first_page_text(ocr_pdf(pdf, SWEDISH_OCR_LANG), pages=2)
             overklagat = appealed(text)
         write_record(path, {**record, **fields, "overklagat": overklagat})
         read += 1

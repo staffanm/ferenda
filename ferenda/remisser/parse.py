@@ -30,6 +30,7 @@ from pathlib import Path
 from ..lib import compress, layout, poi
 from ..lib.errors import SkipDocument
 from ..lib.pdftext import (
+    SWEDISH_OCR_LANG,
     drop_footnotes,
     join_across_pages,
     page_paragraphs,
@@ -40,7 +41,7 @@ from ..lib.pdftext import (
 from ..lib.util import sniff_extension
 from .model import Remiss, Remissvar, org_slug
 
-OCR_LANG = "swe"        # remissvar are Swedish; tesseract+swe is a hard dependency
+OCR_LANG = SWEDISH_OCR_LANG  # remissvar are Swedish
 
 # Answer PDFs that arrived whole (`Content-Length` bytes and all) but are
 # permanently corrupt: no reader opens them, so there is no body to parse and

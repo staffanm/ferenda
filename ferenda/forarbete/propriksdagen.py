@@ -51,7 +51,7 @@ import requests
 from ..lib import compress, layout
 from ..lib.harvest import fetch_worklist, write_record
 from ..lib.net import BROWSER_UA_TRANSPORT, HARVESTER_TRANSPORT, open_session, request
-from ..lib.pdftext import ocr_pdf, pdftotext_text
+from ..lib.pdftext import SWEDISH_OCR_LANG, ocr_pdf, pdftotext_text
 from ..lib.util import basefile_slug
 from . import riksdagen
 
@@ -204,7 +204,7 @@ def scan_one(session, root, entry, delay, log=print):
         compress.write_download(scan, data)           # .pdf -> stored plain
         time.sleep(delay)
     if not pdftotext_text(scan).strip():              # a scan: page images only
-        ocr_pdf(scan, "swe", dest=layout.fa_ocr_pdf(TYPE, basefile))
+        ocr_pdf(scan, SWEDISH_OCR_LANG, dest=layout.fa_ocr_pdf(TYPE, basefile))
     landing = request(session, "HEAD", LANDING % entry["dok_id"].lower(),
                       allow_redirects=True).url
     write_record(recpath, {
