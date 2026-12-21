@@ -17,8 +17,8 @@ generic enumerate shapes (``indexed``/``paginated``/``json``) plus a
 ``resolve`` (``resolve_landing`` / ``resolve_direct``) and a classify; the
 representative spread:
 
-  * **FFFS** (Finansinspektionen) -- current and repealed HTML registers; bespoke
-    ``fi_enumerate`` (its rows carry the year+lopnummer fused in the detail URL).
+  * **FFFS** (Finansinspektionen) -- one HTML register, read twice; bespoke
+    ``fi_enumerate`` (the row prints a bare number and never its samling).
   * **SSMFS** (Strålsäkerhetsmyndigheten) -- ``paginated_enumerate`` (`?page=N`),
     landing pages, text-classified files (PDFs served without a `.pdf` suffix).
   * **NFS** (Naturvårdsverket) -- ``json_enumerate`` (a search API returns the
@@ -101,89 +101,71 @@ def row_designation(text, arsutgava, lopnummer):
 
 
 # --------------------------------------------------------------------------
-# FFFS (Finansinspektionen) -- bespoke enumerate: the förteckning row links the
-# base by a detail URL /sok-fffs/{year}/{base-digits}/ (year+lopnummer fused),
-# not by a clean "FFFS YYYY:N" string, so the generic indexed_enumerate can't
-# read it. The base detail page hangs the whole family (original + konsoliderad
-# + every amendment), resolved by the shared resolve_landing (text-classified).
-# Repealed bases remain in the search register, behind its "Upphävd" filter,
-# but disappear from the current förteckning. Read that listing second, so a
-# first/--deep/--force walk reaches them without extending an incremental run.
+# FFFS (Finansinspektionen) -- bespoke enumerate over FI's search register, whose
+# rows print the number, the title and the type as a definition list. The old
+# förteckning page is gone (404 since the 2026 site move). The base detail page
+# hangs the whole family (original + konsoliderad + every amendment), resolved by
+# the shared resolve_landing (text-classified).
+# The register is read twice, by its own status filter: the bases in force, then
+# the repealed ones, so a first/--deep/--force walk reaches the archive without
+# extending an incremental run. The listing in force is newest first; the
+# unfiltered page is not, and would stop an incremental run early.
 # --------------------------------------------------------------------------
 
-# the base detail URL fuses year+lopnummer, either bare (/sok-fffs/2024/20245/)
-# or behind an "fffs-" slug (/sok-fffs/2024/fffs-202420/). Anchored to the year
-# segment and the path end, so an amendment nested under a base slug
-# (.../<base-slug>/fffs-20257/) never matches -- its number sits one segment too
-# deep (#53).
-RE_FI_BASE = re.compile(r"/sok-fffs/(\d{4})/(?:fffs-)?(\d{4})(\d+)/?$")
-# a base whose detail URL is a title slug carrying no number
-# (.../om-valutavaxling.../) prints its number only as a bare "YYYY:N" link.
-RE_FI_BARE_LINK = re.compile(r"^\s*(\d{4}):(\d+)\s*$")
+FI_REGISTER = ("https://www.fi.se/sv/regler/fis-forfattningssamling-fffs/sok-fffs/index"
+               "?grundforfattning=true&andringsforfattning=false&active=%s"
+               "&canceled=%s&categoryId=0&year=&number=&freeText=")
 
 
 def fi_enumerate(session, agency):
-    """One DocRef per distinct *base* regulation from FI's current förteckning
-    and its search register of repealed grundförfattningar.
+    """One DocRef per grundförfattning in FI's register, in force then repealed.
 
-    The number comes from the detail URL, the only clean number on the row; the
-    samling from the designation the row prints for that number, so the
-    Bankinspektionen act the förteckning still carries stays BFFS.
+    The number is the row's own "Nummer" field. The detail URL is no substitute:
+    it can be a title slug with no number (FFFS 2023:22) or nest one document
+    under another (FFFS 2011:23 under 2009:3).
 
-    A base whose detail URL is a title slug (FFFS 2023:22's
-    .../om-valutavaxling.../) carries no number there and is reached in a second
-    pass by its bare-number "YYYY:N" link. That pass routes to FFFS and fires
-    only for a number the first pass did not place -- every predecessor-series
-    act (BFFS) uses a numeric detail URL and so is placed there, never here."""
+    The row never says which samling the number belongs to, and FI's detail page
+    calls every document FFFS. The few BFFS acts the register still carries are
+    therefore named in ``params['bffs']``, by the last part of their detail URL:
+    the number alone cannot name them, since BFFS 1991:16 and FFFS 1991:16 are
+    two documents."""
     seen = set()
-    numbers = set()
 
     def page_refs(soup):
-        for a in soup.find_all("a", href=True):
-            m = RE_FI_BASE.search(util.href(a))
-            if not m:
-                continue
-            arsutgava, lopnummer = m.group(1), str(int(m.group(3)))
-            designation = row_designation(a.get_text(" ", strip=True), arsutgava, lopnummer)
-            fs = harvest.series_slug(designation) if designation else agency.fs
-            basefile = "%s/%s:%s" % (fs, arsutgava, lopnummer)
-            numbers.add("%s:%s" % (arsutgava, lopnummer))
-            if basefile in seen:
-                continue
-            seen.add(basefile)
-            yield DocRef(basefile=basefile, fs=fs if fs != agency.fs else None,
-                         identifier="%s %s:%s" % (designation or agency.fs.upper(),
-                                                  arsutgava, lopnummer),
-                         url=harvest.absolute(agency.base_url, a["href"]))
-        for a in soup.find_all("a", href=True):
-            m = RE_FI_BARE_LINK.match(a.get_text(" ", strip=True))
-            if not m or "/sok-fffs/" not in util.href(a):
-                continue
-            arsutgava, lopnummer = m.group(1), str(int(m.group(2)))
-            if "%s:%s" % (arsutgava, lopnummer) in numbers:
-                continue
-            numbers.add("%s:%s" % (arsutgava, lopnummer))
-            yield DocRef(basefile="%s/%s:%s" % (agency.fs, arsutgava, lopnummer),
-                         identifier="%s %s:%s" % (agency.fs.upper(), arsutgava, lopnummer),
-                         url=harvest.absolute(agency.base_url, a["href"]))
+        for row in soup.select("ul.searchresults li"):
+            number = row.find("dd").get_text(strip=True)
+            a = row.find("a", href=True)
+            in_bffs = util.href(a).rstrip("/").rsplit("/", 1)[-1] in agency.params["bffs"]
+            docref = harvest.ref(agency, "%s %s" % ("BFFS" if in_bffs else "FFFS", number),
+                                 util.href(a), seen, title=a.get_text(" ", strip=True))
+            if docref:
+                yield docref
 
     yield from harvest.index_refs(session, agency, page_refs,
                                   urls=[agency.index_url, agency.params["archive_url"]])
 
 
+def fi_classify(a, fs, base_ars, base_lop):
+    """`classify_file`, reading FI's links as FFFS whatever samling the document
+    is in: FI labels every file so, and "FFFS 1987:22" on the page of BFFS
+    1987:22 (bffs8722.pdf) would otherwise leave that act with no text."""
+    return classify_file(a, "fffs", base_ars, base_lop)
+
+
 FFFS = Agency(
     fs="fffs", name="Finansinspektionen", publisher="Finansinspektionen",
     base_url="https://www.fi.se",
-    index_url="https://www.fi.se/sv/vara-register/fffs/forteckning-fffs/",
+    # The register's search form: both unchecked boxes need an explicit false,
+    # because omission restores the form's defaults.
+    index_url=FI_REGISTER % ("true", "false"),
     enumerate=fi_enumerate, resolve=resolve_landing,
-    # These are the official search form's type and status fields. Both
-    # unchecked boxes need explicit false values: omission restores defaults.
     # Archive discovery uses the explicit query: a repeal's detail page can
     # otherwise match the shared "upphävande" archive-link heuristic.
-    params={"no_archive": True,
-            "archive_url": "https://www.fi.se/sv/vara-register/fffs/sok-fffs/index"
-            "?grundforfattning=true&andringsforfattning=false&active=false"
-            "&canceled=true&categoryId=0&year=&number=&freeText="},
+    params={"no_archive": True, "classify": fi_classify,
+            "archive_url": FI_REGISTER % ("false", "true"),
+            # each PDF prints "Bankinspektionens och Försäkringsinspektionens
+            # författningssamling BFFS ..." (read 2026-12-21)
+            "bffs": ("19775", "198722", "198828", "199115", "b199116")},
 )
 
 SSMFS = Agency(

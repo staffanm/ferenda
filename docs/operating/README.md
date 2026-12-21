@@ -839,10 +839,10 @@ not just the missing archive entries. `full` implies `deep` in `walk`, so
 re-fetch of what is already held. Whether to move the monthly cron line from
 `--force` to `--deep` is an operational decision, not made here.
 
-FI keeps repealed base regulations in its search register, outside the current
-förteckning. Run `lagen foreskrift download fffs --deep` to fill those historical
+FI lists its base regulations in one search register, which the harvest reads
+twice: the regulations in force, then the repealed ones. Run `lagen foreskrift download fffs --deep` to fill those historical
 gaps. This reaches the register without downloading held documents again.
-Ordinary incremental runs can stop before reaching that second listing.
+An ordinary incremental run stops before that second listing.
 
 Exposing `deep` for foreskrift is one case of a general gap. `lib.harvest.walk`
 has had a `deep` mode for a while: it walks a whole listing but fetches only

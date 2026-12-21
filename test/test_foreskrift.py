@@ -1604,21 +1604,6 @@ def test_ffs_enumerate_drops_a_variant_row_that_shares_a_number(monkeypatch):
         ("FFS 2019:3", "ffs-2019-03.pdf"), ("FFS 2021:2", "ffs-2021-02.pdf")]
 
 
-def test_fi_enumerate_routes_the_bankinspektionen_act_off_the_rows_own_words(monkeypatch):
-    # the number is the detail URL's, the only clean number on the row; the
-    # samling is what the row prints for that number. FI's förteckning still
-    # carries one Bankinspektionen act, published as "FFFS 1991:15".
-    _pages(monkeypatch, {agencies.FFFS.params["archive_url"]: "", agencies.FFFS.index_url: (
-        '<a href="/sv/vara-register/fffs/sok-fffs/1991/199115/">'
-        'BFFS 1991:15 om kapitaltäckning</a>'
-        '<a href="/sv/vara-register/fffs/sok-fffs/2013/20139/">'
-        'FFFS 2013:9 om värdepappersrörelse</a>')})
-    refs = list(agencies.fi_enumerate(None, agencies.FFFS))
-    assert [(r.basefile, r.identifier, r.fs) for r in refs] == [
-        ("bffs/1991:15", "BFFS 1991:15", "bffs"),
-        ("fffs/2013:9", "FFFS 2013:9", None)]
-
-
 def test_archive_links_ignores_the_documents_a_listing_hangs():
     # a repealing föreskrift's own title reads like the archive's link
     # ("Föreskrifter om upphävande av …"). Three such PDFs on UHR's in-force
@@ -1920,34 +1905,6 @@ def test_ffs_enumerate_drops_a_konsoliderad_row_named_only_in_its_filename(monke
             if r.basefile == "ffs/2019:3"]
     assert len(refs) == 1
     assert refs[0].extra["regulation_url"].endswith("/ffs-2019-3.pdf")
-
-
-def test_fi_enumerate_reaches_slug_urls_and_bare_number_links(monkeypatch):
-    """FI links a base by a numeric detail URL, an "fffs-<fused>" slug, or -- for
-    a title-slug page carrying no number -- a bare "YYYY:N" link (#53). The
-    bare-number pass routes to FFFS and fires only for a number no detail URL
-    placed, so a predecessor Bankinspektionen act (numeric URL, "BFFS" in its
-    row) stays BFFS and mints no FFFS twin. An amendment nested under a base
-    slug is not itself a base."""
-    html = (
-        '<a href="/sok-fffs/2020/20205/">Finansinspektionens föreskrifter om x</a>'
-        '<a href="/sok-fffs/2024/fffs-202420/">Föreskrifter om rapportering</a>'
-        '<a href="/sok-fffs/2023/om-valutavaxling/">Finansinspektionens '
-        'föreskrifter och allmänna råd om viss verksamhet</a>'
-        '<a href="/sok-fffs/2023/om-valutavaxling/">2023:22</a>'
-        '<a href="/sok-fffs/2023/om-valutavaxling/fffs-20257/">Föreskrifter om '
-        'ändring i (FFFS 2023:22)</a>'
-        '<a href="/sok-fffs/1991/199115/">Bankinspektionens föreskrifter '
-        '(BFFS 1991:15) om bankrörelse</a>')
-    _pages(monkeypatch, {agencies.FFFS.index_url: html,
-                         agencies.FFFS.params["archive_url"]: ""})
-    refs = {(r.identifier, r.basefile) for r in agencies.fi_enumerate(None, REGISTRY["fffs"])}
-    assert ("FFFS 2020:5", "fffs/2020:5") in refs
-    assert ("FFFS 2024:20", "fffs/2024:20") in refs      # the fffs-<fused> slug
-    assert ("FFFS 2023:22", "fffs/2023:22") in refs      # the bare-number link
-    assert ("BFFS 1991:15", "bffs/1991:15") in refs      # predecessor stays BFFS
-    assert not any(b == "fffs/2025:7" for _i, b in refs)  # the nested amendment
-    assert not any(b == "fffs/1991:15" for _i, b in refs)  # no FFFS twin of BFFS
 
 
 def test_nfs_api_url_requests_all_revoked_documents():
