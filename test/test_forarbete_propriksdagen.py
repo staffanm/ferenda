@@ -159,7 +159,7 @@ def test_scan_one_replaces_the_html_body_with_the_scan(tmp_path, monkeypatch):
     scan = layout.fa_dir(tmp_path, "prop", "1993/94:130") / "1993-94-130.pdf"
     assert scan.read_bytes() == b"%PDF-1.2 scan"
     assert scan.name == layout.fa_facsimile_pdf("prop", "1993/94:130").name
-    assert ocr == [("swe", layout.fa_ocr_pdf("prop", "1993/94:130"))]
+    assert ocr == [("swe_legal_sign", layout.fa_ocr_pdf("prop", "1993/94:130"))]
     # and a rerun finds it done
     assert pr.scan_one(None, tmp_path, ENTRY, 0) is False
 

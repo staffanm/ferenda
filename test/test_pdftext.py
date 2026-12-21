@@ -392,7 +392,7 @@ def test_pdftotext_text_is_cached_too(monkeypatch, tmp_path):
 def test_ocr_missing_binary_raises(tmp_path, monkeypatch):
     """A missing ocrmypdf is a broken environment, not a bad document: it must
     propagate (rule:fail-fast), never turn into an empty artifact."""
-    def no_binary(cmd, check, capture_output):
+    def no_binary(cmd, check, capture_output, env):
         raise FileNotFoundError("ocrmypdf")
     monkeypatch.setattr(pdftext.subprocess, "run", no_binary)
     pdf = tmp_path / "scan.pdf"
@@ -404,13 +404,22 @@ def test_ocr_missing_binary_raises(tmp_path, monkeypatch):
 def test_ocr_per_document_failure_propagates(tmp_path, monkeypatch):
     """A per-document OCR failure raises CalledProcessError for the build
     driver's per-document boundary to record -- not swallowed here."""
-    def fails(cmd, check, capture_output):
+    def fails(cmd, check, capture_output, env):
         raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr(pdftext.subprocess, "run", fails)
     pdf = tmp_path / "scan.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     with pytest.raises(subprocess.CalledProcessError):
         pdftext.ocr_pdf(pdf, "swe")
+
+
+def test_the_swedish_model_ships_with_the_files_tesseract_needs():
+    """TESSDATA_PREFIX replaces the system folder, so its output configs must be
+    here too: without them tesseract writes nothing and still exits 0, and every
+    scan is stored with an empty text layer."""
+    for name in ("%s.traineddata" % pdftext.SWEDISH_OCR_LANG,
+                 "configs/hocr", "configs/txt", "configs/pdf", "pdf.ttf"):
+        assert (pdftext.LOCAL_TESSDATA / name).is_file(), name
 
 
 def test_ocr_cached_sidecar_skips_subprocess(tmp_path, monkeypatch):
@@ -1507,7 +1516,7 @@ def test_ocr_writes_to_dest_through_a_temporary_name(tmp_path, monkeypatch):
     # a killed run must leave no half-written copy the next run takes as done
     seen = []
 
-    def run(cmd, check, capture_output):
+    def run(cmd, check, capture_output, env):
         seen.append(cmd[-1])
         pathlib.Path(cmd[-1]).write_bytes(b"%PDF-1.4 ocr")
     monkeypatch.setattr(pdftext.subprocess, "run", run)

@@ -48,8 +48,8 @@ from ..lib.markdown import begrepp_uri
 from ..lib.pdftext import (
     RE_KAP_MARK,
     RE_PARA_MARK,
-    Para,
     SWEDISH_OCR_LANG,
+    Para,
     needs_ocr,
     ocr_pdf,
     ocr_text_pages,

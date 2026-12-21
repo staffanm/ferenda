@@ -239,7 +239,9 @@ def pdf_intermediate(pdf_path):
 # better overall (see handover-ocr-section-sign/finetune/benchmark.py).
 # It ships as an integer model beside this file so the build does not
 # depend on a system tessdata install; ocrmypdf inherits the
-# ``TESSDATA_PREFIX`` set below and finds it there.
+# ``TESSDATA_PREFIX`` set below and finds it there. That folder replaces the
+# system one, so tesseract's output configs and ``pdf.ttf`` lie there as well:
+# without them it writes no text and still exits 0.
 SWEDISH_OCR_LANG = "swe_legal_sign"
 LOCAL_TESSDATA = Path(__file__).parent / "tessdata"
 

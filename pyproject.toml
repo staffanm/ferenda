@@ -149,7 +149,7 @@ zip-safe = false
 # matched the old flat "templates/*.html", so the shared macros shipped only by
 # accident of the sdist.
 "*" = ["templates/*.html", "templates/**/*.html", "assets/*", "assets/**/*",
-       "data/*"]
+       "data/*", "tessdata/*", "tessdata/configs/*"]
 
 # --- Linting / type checking ---
 # Scoped to the ferenda/ package. The .claude Stop hook runs `ruff check` +

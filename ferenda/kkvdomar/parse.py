@@ -41,8 +41,8 @@ from ..lib import compress, layout
 from ..lib.errors import SkipDocument
 from ..lib.lagrum import ALL_PARSE_TYPES, sfs_parser
 from ..lib.pdftext import (
-    join_across_pages,
     SWEDISH_OCR_LANG,
+    join_across_pages,
     ocr_pdf,
     ocr_text_pages,
     page_paragraphs,
