@@ -1512,7 +1512,7 @@ def test_ocr_text_pages_repairs_a_swedish_ocr_only(monkeypatch):
     assert eng.text == "24 kap. 1 $ BrB"
 
 
-def test_ocr_writes_to_dest_through_a_temporary_name(tmp_path, monkeypatch):
+def test_ocr_writes_its_copy_through_a_temporary_name(tmp_path, monkeypatch):
     # a killed run must leave no half-written copy the next run takes as done
     seen = []
 
@@ -1522,7 +1522,7 @@ def test_ocr_writes_to_dest_through_a_temporary_name(tmp_path, monkeypatch):
     monkeypatch.setattr(pdftext.subprocess, "run", run)
     pdf = tmp_path / "scan.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    dest = tmp_path / "ocr" / "prop" / "scan.pdf"
-    assert pdftext.ocr_pdf(pdf, "swe", dest=dest) == dest
+    dest = tmp_path / ".scan.ocr.pdf"
+    assert pdftext.ocr_pdf(pdf, "swe") == dest
     assert dest.read_bytes() == b"%PDF-1.4 ocr"
     assert seen[0] != str(dest) and not pathlib.Path(seen[0]).exists()

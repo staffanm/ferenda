@@ -246,12 +246,16 @@ SWEDISH_OCR_LANG = "swe_legal_sign"
 LOCAL_TESSDATA = Path(__file__).parent / "tessdata"
 
 
-def ocr_pdf(path, lang, dest=None):
+# Page workers per document. ocrmypdf's own default is one per core: 12 parse
+# jobs on 32 cores would start up to 384 tesseracts and run out of memory, and
+# the build driver already runs documents side by side.
+OCR_PAGE_JOBS = 2
+
+
+def ocr_pdf(path, lang):
     """OCR a scanned PDF (no recoverable text layer) into a cached hidden
     sidecar, returning its path. Cached beside the source as
-    ``.<stem>.ocr.pdf`` so a re-parse is free -- or at `dest`, for a source
-    that keeps its OCR copies in a tree of their own (`layout.fa_ocr_pdf`).
-    Written to a temporary name and renamed into place, so a killed run leaves
+    ``.<stem>.ocr.pdf`` so a re-parse is free. Written to a temporary name and renamed into place, so a killed run leaves
     no half-written copy that the next one would take as done.
 
     A missing ocrmypdf binary is a broken environment and propagates
@@ -262,11 +266,9 @@ def ocr_pdf(path, lang, dest=None):
 
     Extract text from the result with ``hidden=True``: what ocrmypdf adds is an
     invisible text layer behind the page image, which pdftohtml drops otherwise."""
-    cached = (Path(dest) if dest is not None
-              else Path(path).with_name("." + Path(path).stem + ".ocr.pdf"))
+    cached = Path(path).with_name("." + Path(path).stem + ".ocr.pdf")
     if cached.exists():
         return cached
-    cached.parent.mkdir(parents=True, exist_ok=True)
     partial = cached.with_name("." + cached.name + ".partial")
     # --force-ocr: rasterize and OCR every page, replacing the unrecoverable
     # (Identity-H, no ToUnicode) text layer these scans carry -- --skip-text
@@ -287,7 +289,7 @@ def ocr_pdf(path, lang, dest=None):
         env = dict(os.environ, TESSDATA_PREFIX=str(LOCAL_TESSDATA))
     restartguard.run(["ocrmypdf", "--quiet", "--force-ocr", "--continue-on-soft-render-error",
                     "--invalidate-digital-signatures",
-                    "--tesseract-timeout", "900", "-l", lang, str(path), str(partial)],
+                    "--tesseract-timeout", "900", "--jobs", str(OCR_PAGE_JOBS), "-l", lang, str(path), str(partial)],
                    check=True, capture_output=True, env=env)
     os.replace(partial, cached)
     return cached

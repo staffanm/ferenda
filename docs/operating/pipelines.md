@@ -215,10 +215,9 @@ Four one-time repairs (`ferenda/forarbete/propriksdagen.py`,
 `propkb.py`, `soukb.py`), none part of `harvest`, all resumable and capped
 with `--limit N`. `propriksdagen-scan` walks riksdagen's own prop listing
 riksmöte by riksmöte, 1994/95 back to 1971, and for every entry with a PDF:
-stores it as the body and the facsimile (`layout.fa_facsimile_pdf`), OCRs it
-into the förarbete OCR copy (`layout.fa_ocr_pdf`, which `parse` reads first)
-when it has no text layer, and writes the record from the listing entry with
-the riksdagen.se landing page as its `url`. It replaces the OCR'd HTML body
+stores it as the body and the facsimile (`layout.fa_facsimile_pdf`), and
+writes the record from the listing entry with the riksdagen.se landing page as
+its `url`. `parse` OCRs a scan that has no text layer. It replaces the OCR'd HTML body
 `prop-riksdagen-bodies` installs (riksdagen's own `skanning2007` export),
 builds its own records so it runs on an empty store, and leaves a record
 another route owns alone.

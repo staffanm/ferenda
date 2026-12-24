@@ -183,6 +183,27 @@ def test_parse_trips_record_is_page_less(tmp_path):
     assert '"page"' not in json.dumps(art["structure"])   # page-less html body
 
 
+def test_parse_ocrs_a_scan_without_a_text_layer(tmp_path, monkeypatch):
+    # riksdagen's scanned props are page images only: parse makes the text
+    # itself, and keeps the OCR copy beside the untouched download
+    record = _store(tmp_path, {
+        "type": "prop", "basefile": "1993/94:130", "identifier": "Prop. 1993/94:130",
+        "title": "T", "date": None, "url": "https://www.riksdagen.se/x"},
+        "1993-94-130.pdf", _one_page_pdf(b""))
+    scan = layout.fa_dir(tmp_path, "prop", "1993/94:130") / "1993-94-130.pdf"
+    asked = []
+
+    def ocr(path, lang):
+        asked.append((path, lang))
+        copy = path.with_name(".1993-94-130.ocr.pdf")
+        copy.write_bytes(_scan_pdf())
+        return copy
+    monkeypatch.setattr(parse, "ocr_pdf", ocr)
+    art = parse.to_artifact(parse.parse_record(record, str(tmp_path)))
+    assert asked == [(scan, "swe_legal_sign")]
+    assert "https://lagen.nu/1960:729" in _link_uris(art)
+
+
 def test_ocr_sidecar_wins_over_stored_scan(tmp_path, monkeypatch):
     # a modern-OCR'd PDF at the sidecar path is parsed instead of the weak scan
     monkeypatch.setattr(layout, "OCR", tmp_path / "ocr")

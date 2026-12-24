@@ -33,10 +33,9 @@ do not match the printed pages either (259 sections, 110 pages). Riksdagen
 publishes the scan it was read from as the document's PDF attachment -- page
 images with no text layer. So this walks riksdagen's own listing riksmöte by
 riksmöte, takes every proposition that has a PDF, stores it as the body and the
-facsimile (`layout.fa_facsimile_pdf`, one file for both), OCRs it into the
-förarbete OCR copy (`layout.fa_ocr_pdf`, which parse reads first) when it has no
-text layer, and writes the record from the listing entry, its url the
-document's landing page on riksdagen.se. It builds the records itself, so it
+facsimile (`layout.fa_facsimile_pdf`, one file for both), and writes the record
+from the listing entry, its url the document's landing page on riksdagen.se. The
+scan is stored as served: parse OCRs it (`parse._legacy_pdf_body`). It builds the records itself, so it
 runs on an empty store as well as over the HTML-bodied records. A record some
 other route owns (a regeringen.se PDF, a Word body) is left alone.
 """
@@ -51,7 +50,6 @@ import requests
 from ..lib import compress, layout
 from ..lib.harvest import fetch_worklist, write_record
 from ..lib.net import BROWSER_UA_TRANSPORT, HARVESTER_TRANSPORT, open_session, request
-from ..lib.pdftext import SWEDISH_OCR_LANG, ocr_pdf, pdftotext_text
 from ..lib.util import basefile_slug
 from . import riksdagen
 
@@ -178,8 +176,7 @@ def claimable(record):
 
 
 def scan_one(session, root, entry, delay, log=print):
-    """Store one proposition's PDF, OCR it when it is a scan, and write its
-    record. Returns True when it did work, False when the document was already
+    """Store one proposition's PDF and write its record. Returns True when it did work, False when the document was already
     done or is not this route's."""
     basefile = riksdagen.basefile_of(entry)
     recpath = layout.fa_record_file(root, TYPE, basefile)
@@ -203,8 +200,6 @@ def scan_one(session, root, entry, delay, log=print):
             raise ValueError("%s: %s is not a PDF" % (basefile, fil["url"]))
         compress.write_download(scan, data)           # .pdf -> stored plain
         time.sleep(delay)
-    if not pdftotext_text(scan).strip():              # a scan: page images only
-        ocr_pdf(scan, SWEDISH_OCR_LANG, dest=layout.fa_ocr_pdf(TYPE, basefile))
     landing = request(session, "HEAD", LANDING % entry["dok_id"].lower(),
                       allow_redirects=True).url
     write_record(recpath, {
@@ -216,11 +211,10 @@ def scan_one(session, root, entry, delay, log=print):
 
 
 def scan_sync(root, limit=None, delay=0.5, log=print):
-    """Store, OCR and record every proposition riksdagen lists a PDF for in the
+    """Store and record every proposition riksdagen lists a PDF for in the
     scanned era. Returns (seen, done). Resumable: a document whose record
-    points at its landing page is skipped. A failed request, a response that is
-    no PDF and an OCR that fails on one scan are that one document's problem:
-    recorded, and retried on a rerun. A failed write is the environment's and
+    points at its landing page is skipped. A failed request and a response that
+    is no PDF are that one document's problem: recorded, and retried on a rerun. A failed write is the environment's and
     aborts (rule:no-catch-log-continue)."""
     session = open_session(HARVESTER_TRANSPORT)
     entries = scanned_entries(session, delay)
@@ -230,8 +224,7 @@ def scan_sync(root, limit=None, delay=0.5, log=print):
     def fetch(entry):
         try:
             return scan_one(session, root, entry, delay, log)
-        except (requests.RequestException, ValueError,
-                subprocess.CalledProcessError) as exc:
+        except (requests.RequestException, ValueError) as exc:
             log("  %s: %s (retried on a rerun)"
                 % (entry.get("dok_id"), exc))
             return False

@@ -31,11 +31,13 @@ from ..lib.pdftext import (
     FOOTNOTE_DROP,
     RE_KAP_MARK,
     RE_PARA_MARK,
+    SWEDISH_OCR_LANG,
     PagePosition,
     bilaga_labels,
     is_italic_subheading,
     line_body_size,
     line_body_support,
+    ocr_pdf,
     ocr_text_pages,
     page_number_candidates,
     page_paragraphs,
@@ -394,7 +396,7 @@ def parse_pdf(pdf_path, identifier, patch_key=None, ocr=False, first_page=1):
     a table segment becomes one `tabell` block whose rows pair the aligned
     cell paragraphs (row 0 the column header pair).
 
-    `ocr` reads an ocrmypdf copy of a scan (`layout.fa_ocr_pdf`) through
+    `ocr` reads an ocrmypdf copy of a scan (`ocr_pdf`) through
     `ocr_text_pages`. Its pages are numbered by the PDF page rather than read off
     the folios: one misread folio ("178" on page 8 of prop. 1993/94:130) moved
     the running offset for the whole document, and the PDF page is what the
@@ -404,7 +406,9 @@ def parse_pdf(pdf_path, identifier, patch_key=None, ocr=False, first_page=1):
     `first_page` skips the pages before it: a KB scan's front matter
     (`legacy_formats.kb_front_pages`)."""
     if ocr:
-        raw = ocr_text_pages(pdf_path, "swe", patch_key)
+        raw = [(pageno, lines) for pageno, lines
+               in ocr_text_pages(pdf_path, SWEDISH_OCR_LANG, patch_key)
+               if pageno >= first_page]
         figures = {}
         printed_map = {pageno: PagePosition(pageno, None) for pageno, _ in raw}
     else:
@@ -636,7 +640,9 @@ def _legacy_pdf_body(pdf_path, identifier, patch_key=None, first_page=1):
     and sometimes errors on. Born-digital vs scan is decided by *result*, not by
     guessing the corpus: a born-digital PDF yields font blocks; a scan yields
     none there and its OCR text through the pdftotext fallback (page-anchored, so
-    `#sid{N}` still resolves). `patch_key` threads the record's patch identity to
+    `#sid{N}` still resolves). A scan with no text layer at all (riksdagen's
+    propositions, 1971 to 1994/95) has nothing for either to read: it is OCR'd
+    here, into the cached copy `ocr_pdf` keeps beside it. `patch_key` threads the record's patch identity to
     `parse_pdf` (a re-housed prop is a normal harvested doc, patchable like any
     other). Returns (blocks, ocr) -- the route taken is the one fact that says
     whether the text is OCR output (the chronology check keys on it)."""
@@ -646,7 +652,11 @@ def _legacy_pdf_body(pdf_path, identifier, patch_key=None, first_page=1):
         blocks = []
     if blocks:
         return blocks, False
-    return _paged_body(legacy_formats.scanned_pdf_pages(pdf_path)[first_page - 1:]), True
+    pages = legacy_formats.scanned_pdf_pages(pdf_path)
+    if any(paras for _pageno, paras in pages):
+        return _paged_body(pages[first_page - 1:]), True
+    return parse_pdf(ocr_pdf(pdf_path, SWEDISH_OCR_LANG), identifier, patch_key,
+                     ocr=True, first_page=first_page), True
 
 
 def _harvested_body(record, root):
@@ -657,7 +667,7 @@ def _harvested_body(record, root):
     body route: a re-OCR sidecar
     (`fa_ocr_pdf`) wins first, else the first PDF -> the shared PDF path (the
     born-digital-or-scan `_legacy_pdf_body`, so a re-housed propkb/soukb scan
-    still reaches the pdftotext OCR fallback), an ABBYY `.xml` -> the page-
+    still reaches the pdftotext and OCR fallbacks), an ABBYY `.xml` -> the page-
     anchored abbyy route (its bytes decompressed for the streaming parser, since
     the download tree brotli's the xml), else an html body dispatched on the
     record's `body_format`. Else no body. A plain regeringen/riksdagen PDF record

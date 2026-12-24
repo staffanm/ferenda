@@ -229,8 +229,7 @@ def fa_prop_riksdagen_bodies(args):
 def fa_propriksdagen_scan(args):
     """`lagen forarbete propriksdagen-scan` -- the propositions riksdagen holds
     as scans (its listing marks them ``digitaliserad``, ~4 000 from 1971 on):
-    store each scan as the body and the facsimile, OCR it into the OCR copy
-    parse reads first, and write the record from the listing with the landing
+    store each scan as the body and the facsimile, and write the record from the listing with the landing
     page as its url (see forarbete/propriksdagen.py). Builds the records
     itself, so it runs on an empty store. Resumable: a document already done is
     skipped, so a killed run is just rerun. `--limit N` caps the documents
@@ -238,7 +237,7 @@ def fa_propriksdagen_scan(args):
     if args:
         sys.exit("usage: lagen forarbete propriksdagen-scan")
     if protocol.RUN.dry_run:
-        print("forarbete propriksdagen-scan: would store and OCR the "
+        print("forarbete propriksdagen-scan: would store the "
               "riksdagen proposition scans into %s"
               % (layout.FA_DOWNLOADED / "prop"))
         return
@@ -434,7 +433,7 @@ SOURCES: tuple[Source, ...] = (Source("forarbete", fa_list, {
          "re-stales no parse)\n"
          "prop-riksdagen-bodies: one-time fetch of the 1756 proposition bodies "
          "riksdagen serves but the legacy import never stored\n"
-         "propriksdagen-scan: store and OCR the ~4000 propositions riksdagen "
+         "propriksdagen-scan: store the ~4000 propositions riksdagen "
          "holds as scans (1971 on), each scan the body and the facsimile, the "
          "record's url its riksdagen.se landing page (--limit N caps it; runs "
          "on an empty store)\n"
