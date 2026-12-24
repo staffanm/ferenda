@@ -175,8 +175,11 @@ than the catalog holds.</li>
 source's own extra step, such as sfs's <code>versions</code> or stats'
 <code>compute</code>. Some are manual actions that someone ran once. The rows
 marked <b>whole corpus</b> run once for all sources: <code>generate</code>
-builds every page of the site, and <code>relate</code> computes the
-correspondence between sources. The colours mean the same as above.</p>
+does the checks and reads that every source's pages need, and
+<code>relate</code> computes the correspondence between sources. The pages
+themselves are in the generate column above, one cell per source; the
+<b>site</b> row holds the corpus-wide pages (frontpage, browse pages,
+sitemaps). The colours mean the same as above.</p>
 {%- endif -%}
 {%- endmacro -%}
 {%- macro runs_strip(chips) -%}

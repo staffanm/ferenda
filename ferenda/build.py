@@ -976,8 +976,12 @@ def _dispatch(args, p, jobs):
             if args.basefiles:
                 p.error("`all generate <ids>` needs a specific source, e.g. "
                         "`lagen eurlex generate 32022L2555`")
-            corpus.cmd_generate(SOURCES, jobs=jobs,
-                                aggregates=generate_aggregates)
+            # one outer step per source, as `lagen all parse` draws
+            with util.invocation_bar(
+                    {s.label: s.secs for s in corpus.generate_steps(SOURCES)},
+                    desc="lagen all generate"):
+                corpus.cmd_generate(SOURCES, jobs=jobs,
+                                    aggregates=generate_aggregates)
         elif args.source not in SOURCES:
             p.error("unknown source %r (have: %s)"
                     % (args.source, ", ".join(SOURCES)))

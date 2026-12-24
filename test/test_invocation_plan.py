@@ -164,12 +164,15 @@ def test_generate_step_per_source_when_not_whole_corpus(wired):
     assert step.label == "syn generate"
 
 
-def test_generate_is_one_aggregate_step_for_whole_corpus(wired):
-    source = _source(wired)
-    plan = corpus.build_invocation_plan({"syn": source}, ["syn"], whole_corpus=True)
-    generate_steps = [s for s in plan if s.verb == "generate"]
-    assert len(generate_steps) == 1
-    assert generate_steps[0].source == ""
+def test_whole_corpus_generate_plans_a_step_per_source_with_pages(wired):
+    """A full generate reports per source, as parse does: the corpus-wide
+    checks, one step per source that renders pages, the corpus-wide pages. A
+    source with no renderer (kommentar, lawreview) gets no step."""
+    pages = dataclasses.replace(_source(wired), name="pages", render=lambda art, site: "")
+    plan = corpus.build_invocation_plan({"syn": _source(wired), "pages": pages},
+                                        ["syn", "pages"], whole_corpus=True)
+    assert [s.label for s in plan if s.verb == "generate"] == [
+        "generate", "pages generate", "site generate"]
 
 
 def test_generate_step_survives_a_source_with_no_artifacts(wired):

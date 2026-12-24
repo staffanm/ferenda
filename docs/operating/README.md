@@ -330,11 +330,18 @@ lagen all relate     # 18 steps: one per source, plus the cross-document passes
 lagen sfs rebuild    # 7 steps
 ```
 
+`lagen all generate` draws the outer bar as `lagen all parse` does. Its steps
+are `generate` (the corpus-wide checks and the reads every page needs), one
+`<source> generate` per source with pages, and `site generate` (the inbound
+files, frontpage, browse pages, sitemaps and the site's own pages). Each step
+writes its own entry in the run log, so `lagen all runs` and `/ops` show how
+many pages each source rendered.
+
 A run of one step keeps the plain single line — the outer bar would read
 "1/1" for the whole run and repeat what the step's own counter already says:
 
 ```sh
-lagen all generate       # one step over the whole corpus
+lagen sfs generate 1994:1219    # one document, no counter worth drawing
 lagen eurlex parse 32016R0970   # one document, no counter worth drawing
 lagen all status         # a report, done in seconds: never a bar
 ```

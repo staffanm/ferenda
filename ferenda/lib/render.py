@@ -21,9 +21,11 @@ import json
 import re
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from datetime import date
 from html import escape
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from markupsafe import Markup
@@ -820,32 +822,101 @@ def _render_one(job):
     return job[0], written
 
 
+@dataclass
+class SitePlan:
+    """What a generate run reads once and every source's render then uses:
+    `prepare_site` builds it, `render_source` renders one source's pages from
+    it, `finish_site` writes the corpus-wide pages and closes it.
+
+    A page's freshness depends on other sources -- its dependency digest is its
+    inbound and outbound links, from every source -- so the Site model and the
+    digests are built once for the whole run, not once per source. The render
+    then goes source by source, so a run reports each source's pages as parse
+    does."""
+    catalog_path: str
+    out_root: Path
+    renderers: dict
+    con: Any
+    root: Path
+    rows: dict              # source -> [(uri, source, path, title, content_hash)]
+    site: Any
+    deps: dict
+    cross: dict
+    expired: set
+    today: str
+    full: bool              # no `only`/`source` scope: the corpus-wide pages too
+    outs: dict = field(default_factory=dict)        # output relpath -> uri
+    collisions: list = field(default_factory=list)  # (winner, dropped, relpath)
+    skipped: list = field(default_factory=list)     # uris whose artifact vanished
+    _pool: Any = None
+
+    def pool(self, jobs):
+        """The render workers, started on first use and kept for every later
+        source: each worker builds its own Site from the catalog, which costs
+        too much to repeat per source or to pay when nothing needs a render."""
+        if self._pool is None:
+            self._pool = ProcessPoolExecutor(
+                max_workers=jobs, initializer=_render_init,
+                initargs=(self.catalog_path, self.out_root, self.renderers))
+        return self._pool
+
+    def close(self):
+        if self._pool is not None:
+            self._pool.shutdown()
+        self.con.close()
+
+    def future_lydelse(self, uri):
+        """Whether `uri` is a date-keyed lydelse page (an EU consolidated
+        wording, uri tail /konsolidering/YYYY-MM-DD) whose date lies ahead. It
+        renders as "Kommande lydelse" until the date and as "Äldre lydelse"
+        after -- the same today-relative presentation a repeal is, so its
+        freshness carries the same kind of flip bit: the day the date passes,
+        the fold changes and the page re-renders (rule:respect-source-
+        temporality). The date is read off the uri itself; an SFS lydelse id
+        is an SFS number, never date-shaped, so this matches only the dated
+        form."""
+        m = _RE_DATED_LYDELSE.search(uri)
+        return bool(m) and m.group(1) > self.today
+
+
 def generate_site(catalog_path, out_root, renderers, progress=None, fresh=None,
                   record=None, only=None, source=None, jobs=1, extra=None,
                   write_index=True, mark=lambda phase: None):
-    """Render every catalogued document to static HTML. `renderers` maps a source
-    key to that source's own `render(art, site) -> str` (its `Source.render`);
-    lib cannot import a source, so the registry is composed by the caller. Its
-    values must be module-level functions -- they are pickled by qualified name
-    into each pool worker. `fresh(uri, out_path,
-    art_path, dep_digest) -> bool` lets the caller skip a page whose inputs are
-    unchanged (incremental generate); `record(uri, art_path, dep_digest)` is
-    called after a page is (re)rendered so the caller can store its new
-    signature. `art_path` is the page's own artifact (content-hashed by the
-    caller); `dep_digest` captures its citation relationships (set-based) plus,
-    where present, the content of cross-document layers rendered onto the page
-    (site_cross_digests) and its current repeal status.
+    """Render every catalogued document to static HTML: `prepare_site`, then
+    `render_source` for each source, then `finish_site`. Returns (total_pages,
+    rendered) -- rendered < total when pages were skipped. The parameters are
+    those of the three functions; `progress` is `render_source`'s."""
+    plan = prepare_site(catalog_path, out_root, renderers, only=only,
+                        source=source, extra=extra, mark=mark)
+    total = rendered = 0
+    try:
+        for src in sorted(plan.rows):
+            t, r = render_source(plan, src, fresh=fresh, record=record,
+                                 progress=progress, jobs=jobs)
+            total += t
+            rendered += r
+            mark("%s: %d pages, %d rendered" % (src, t, r))
+    except BaseException:
+        plan.close()             # stop the workers; no corpus-wide pages
+        raise
+    finish_site(plan, write_index=write_index, verbose=progress is not None,
+                mark=mark)
+    return total, rendered
+
+
+def prepare_site(catalog_path, out_root, renderers, only=None, source=None,
+                 extra=None, mark=lambda phase: None):
+    """Read what every page of the run needs, grouped by source. `renderers`
+    maps a source key to that source's own `render(art, site) -> str` (its
+    `Source.render`); lib cannot import a source, so the registry is composed
+    by the caller. Its values must be module-level functions -- they are
+    pickled by qualified name into each pool worker.
     `only`, a set of artifact path strings, restricts the run to those documents
     (a targeted `lagen <source> generate <id>`) -- the corpus-wide aggregate
     pages are then left untouched. `extra` appends pre-scoped (uri, source,
     path, title) page rows that have no catalog row (the sfs historical
-    consolidations). `jobs>1` renders the stale pages across a process pool.
-    Returns (total_pages, rendered) -- rendered < total when pages were
-    skipped. `mark(phase)` is called as each phase ends (`util.phase_timer`).
-
-    Every page rendered also (re)writes its inbound-citation file under data_root
-    (`_write_inbound`), so the two stay in step: the same staleness that
-    re-renders a page is what makes its citation set stale."""
+    consolidations). `mark(phase)` is called as each phase ends
+    (`util.phase_timer`)."""
     out_root = Path(out_root)
     # everything down to the planning loop below is staleness work -- the
     # document query, the Site build, and above all the batched dependency
@@ -915,27 +986,40 @@ def generate_site(catalog_path, out_root, renderers, progress=None, fresh=None,
     # current in-force status: the day the date passes, the fold flips and the
     # page re-renders (rule:respect-source-temporality)
     expired = catalog.expired_uris(con, date.today().isoformat())
-    # a date-keyed lydelse page (an EU consolidated wording, uri tail
-    # /konsolidering/YYYY-MM-DD) renders as
-    # "Kommande lydelse" while its date lies ahead and as "Äldre lydelse"
-    # after -- the same today-relative presentation a repeal is, so its
-    # freshness carries the same kind of flip bit: the day the date passes,
-    # the fold changes and the page re-renders (rule:respect-source-
-    # temporality). The date is read off the uri itself; an SFS lydelse id is
-    # an SFS number, never date-shaped, so this matches only the dated form.
-    today = date.today().isoformat()
     mark("graphics, cross-document digests, repeals")
+    by_source = {}
+    for r in rows:
+        by_source.setdefault(r[1], []).append(r)
+    return SitePlan(catalog_path=str(catalog_path), out_root=out_root,
+                    renderers=renderers, con=con, root=root, rows=by_source,
+                    site=site, deps=deps, cross=cross, expired=expired,
+                    today=date.today().isoformat(),
+                    full=only is None and source is None)
 
-    def future_lydelse(uri):
-        m = _RE_DATED_LYDELSE.search(uri)
-        return bool(m) and m.group(1) > today
 
+def render_source(plan, src, fresh=None, record=None, progress=None, jobs=1):
+    """Render the stale pages of source `src` in `plan`; return (pages,
+    rendered). `fresh(uri, out_path, art_path, dep_digest, content_hash) ->
+    bool` lets the caller skip a page whose inputs are unchanged (incremental
+    generate); `record(uri, art_path, dep_digest, content_hash)` is called
+    after a page is (re)rendered so the caller can store its new signature.
+    `art_path` is the page's own artifact (content-hashed by the caller);
+    `dep_digest` captures its citation relationships (set-based) plus, where
+    present, the content of cross-document layers rendered onto the page
+    (site_cross_digests) and its current repeal status. `progress(source,
+    done, total, current, rendered)` counts this source's pages. `jobs>1`
+    renders the stale pages across the plan's process pool.
+
+    Every page rendered also (re)writes its inbound-citation file under data_root
+    (`_write_inbound`), so the two stay in step: the same staleness that
+    re-renders a page is what makes its citation set stale."""
+    rows = plan.rows.get(src, [])
     # Freshness planning is single-threaded: it reads the catalog + manifest and
     # hashes inputs (the manifest lives here in the parent). Fresh pages advance
-    # the counter at once; stale ones go to `plan` to be rendered (in parallel).
+    # the counter at once; stale ones go to `stale` to be rendered (in parallel).
     total = len(rows)
     done = rendered = 0
-    plan = []                # (uri, source, path, title, dep, chash) needing render
+    stale = []               # (uri, source, path, title, dep, chash) needing render
     # doc_relpath is not injective (begrepp/Fartyg_från_en_icke-avtalsslutande_part
     # and begrepp/Fartyg_från_en_icke_avtalsslutande_part slug to one file -- the
     # hyphen and the underscore both become '_'), so two catalogued uris landing
@@ -947,67 +1031,73 @@ def generate_site(catalog_path, out_root, renderers, progress=None, fresh=None,
     # must not cost a 300k-page generate, so this warns and carries on rather
     # than raising (the deliberate exception to rule:fail-fast here -- the run
     # can continue correctly, and the warning names what to fold).
-    outs: dict = {}          # output relpath -> uri
-    collisions = []          # (winner uri, dropped uri, shared relpath)
+    # `plan.outs` and `plan.collisions` span the sources: two sources' uris
+    # can slug to one file as well.
+    #
     # `fresh` asks whether each page's output and sidecar layers exist: one
     # scandir per directory instead of a GETATTR per file on the NFS mount,
     # where the loop over 458,674 pages stood at 780 stats/s for 1 h 46 min
     # (2026-09-07). Reads only; the renders that write run after the block.
     with compress.dir_cache():
-        for (uri, src, path, title, chash) in rows:
+        for (uri, _src, path, title, chash) in rows:
             rel = doc_relpath(uri)
-            if outs.setdefault(rel, uri) != uri:
-                collisions.append((outs[rel], uri, rel))
+            if plan.outs.setdefault(rel, uri) != uri:
+                plan.collisions.append((plan.outs[rel], uri, rel))
                 done += 1        # counted as handled, so the progress total still adds up
                 continue
-            out = out_root / rel
-            dep = deps.get(uri, catalog.EMPTY_DEP_DIGEST)
-            future = future_lydelse(uri)
-            if uri in cross or uri in expired or future:
+            out = plan.out_root / rel
+            dep = plan.deps.get(uri, catalog.EMPTY_DEP_DIGEST)
+            future = plan.future_lydelse(uri)
+            if uri in plan.cross or uri in plan.expired or future:
                 dep = hashlib.sha256(
-                    ("%s\x1f%s\x1f%s%s" % (dep, cross.get(uri, ""),
-                                           "expired" if uri in expired else "",
+                    ("%s\x1f%s\x1f%s%s" % (dep, plan.cross.get(uri, ""),
+                                           "expired" if uri in plan.expired else "",
                                            "future" if future else "")
                      ).encode()).hexdigest()
             if fresh and fresh(uri, out, path, dep, chash):
                 done += 1
                 if progress and done % 500 == 0:
-                    progress(done, total, catalog.local(uri), rendered)
+                    progress(src, done, total, catalog.local(uri), rendered)
             else:
-                plan.append((uri, src, path, title, dep, chash))
-    mark("freshness of %d pages" % total)
-
-    skipped = []                 # uris whose artifact vanished (stale catalog rows)
+                stale.append((uri, src, path, title, dep, chash))
 
     def finish(uri, path, dep, chash, written):
         nonlocal done, rendered
         done += 1
         if not written:
-            skipped.append(uri)
+            plan.skipped.append(uri)
             return               # a vanished artifact records no fresh signature
         rendered += 1
         if record:
             record(uri, path, dep, chash)
         if progress:
-            progress(done, total, catalog.local(uri), rendered)
+            progress(src, done, total, catalog.local(uri), rendered)
 
-    if jobs > 1 and len(plan) > 1:
-        with ProcessPoolExecutor(max_workers=jobs, initializer=_render_init,
-                                 initargs=(catalog_path, out_root, renderers)) as pool:
-            futures = {pool.submit(_render_one, job[:4]): job for job in plan}
-            for fut in as_completed(futures):
-                _uri, written = fut.result()     # propagate a render error (abort)
-                uri, src, path, title, dep, chash = futures[fut]
-                finish(uri, path, dep, chash, written)
-    else:
-        for (uri, src, path, title, dep, chash) in plan:
-            written = _write_page(uri, src, path, title, site, out_root,
-                                  renderers)
-            if written:
-                _write_inbound(con, root, uri)
+    if jobs > 1 and len(stale) > 1:
+        pool = plan.pool(jobs)
+        futures = {pool.submit(_render_one, job[:4]): job for job in stale}
+        for fut in as_completed(futures):
+            _uri, written = fut.result()     # propagate a render error (abort)
+            uri, _src, path, title, dep, chash = futures[fut]
             finish(uri, path, dep, chash, written)
-    mark("rendering %d pages" % len(plan))
+    else:
+        for (uri, _src, path, title, dep, chash) in stale:
+            written = _write_page(uri, src, path, title, plan.site,
+                                  plan.out_root, plan.renderers)
+            if written:
+                _write_inbound(plan.con, plan.root, uri)
+            finish(uri, path, dep, chash, written)
+    if progress:
+        progress(src, total, total, "", rendered)
+    return total, rendered
 
+
+def finish_site(plan, write_index=True, verbose=False, mark=lambda phase: None):
+    """End a generate run: warn about the pages it could not write and, on a
+    full run (`plan.full`), write the corpus-wide pages -- the inbound tree,
+    the frontpage and browse indexes, the sitemaps. Closes the plan."""
+    skipped, collisions = plan.skipped, plan.collisions
+    con, out_root = plan.con, plan.out_root
     if skipped:
         sys.stderr.write(
             "\nwarning: skipped %d page(s) whose artifact has vanished -- the "
@@ -1027,17 +1117,14 @@ def generate_site(catalog_path, out_root, renderers, progress=None, fresh=None,
         if len(collisions) > 20:
             sys.stderr.write("  ... and %d more\n" % (len(collisions) - 20))
 
-    if only is None and source is None:          # corpus-wide pages on a full run
-        _sync_inbound_tree(con, root, progress is not None)
+    if plan.full:                                # corpus-wide pages on a full run
+        _sync_inbound_tree(con, plan.root, verbose)
         mark("inbound files")
         render_aggregates(con, out_root, write_index=write_index)
         mark("frontpage and browse indexes")
-        write_sitemaps(con, out_root, renderers)
+        write_sitemaps(con, out_root, plan.renderers)
         mark("sitemaps")
-    if progress:
-        progress(total, total, "", rendered)
-    con.close()
-    return total, rendered
+    plan.close()
 
 
 SITEMAP_URLS = 50_000      # the sitemap protocol's cap per file

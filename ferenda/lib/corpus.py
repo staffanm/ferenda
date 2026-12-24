@@ -19,6 +19,7 @@ the subdomain projections) are the one thing a caller must still supply, as
 `cmd_generate`'s `aggregates` callable: the API lives a layer above lib/.
 """
 
+import contextlib
 import hashlib
 import os
 import statistics
@@ -1014,8 +1015,7 @@ def build_invocation_plan(sources, names, *, whole_corpus, download=False):
     for verb in ("index", "dump"):
         steps += _artifact_verb_steps(sources, names, verb, history)
     if whole_corpus:
-        steps.append(PlannedStep("", "generate", False,
-                                 _history_secs(history, "generate", "__site__")))
+        steps += generate_steps(sources, history)
     else:
         # every named source gets a generate call regardless of `artifacts`
         # (site/stats/remisser have none but still write pages -- see
@@ -1064,6 +1064,21 @@ def _download_steps(sources, names, history):
     return [PlannedStep(name, "download", False,
                         _history_secs(history, "download", name))
             for name in names if runs_step(sources[name], "download")]
+
+
+def generate_steps(sources, history=None):
+    """The steps `cmd_generate` opens on a full run: "generate" (the
+    corpus-wide checks and reads), one "<source> generate" per source with
+    pages, and "site generate" (the corpus-wide pages)."""
+    if history is None:
+        history = runlog.duration_history(freshness.RUNS)
+    return ([PlannedStep("", "generate", False,
+                         _history_secs(history, "generate", "__site__"))]
+            + [PlannedStep(name, "generate", False,
+                           _history_secs(history, "generate", name))
+               for name in sorted(sources) if sources[name].render]
+            + [PlannedStep("site", "generate", False,
+                           _history_secs(history, "generate", "site"))])
 
 
 def plan_verb_steps(sources, names, verb):
@@ -1149,8 +1164,9 @@ def cmd_all(sources, names, jobs, *, whole_corpus, download=False, aggregates):
         # never pays for it (see the stats registration for the worked example).
         had_errors |= run_phase(sources, names, "dump", jobs)
         if whole_corpus:
-            with util.step("generate"):
-                cmd_generate(sources, jobs=jobs, aggregates=aggregates)
+            # opens its own steps: "generate", one "<source> generate" per
+            # source with pages, "site generate"
+            cmd_generate(sources, jobs=jobs, aggregates=aggregates)
         else:
             for name in names:
                 with util.step(plan_by[(name, "generate")].label):
@@ -1458,9 +1474,10 @@ def cmd_generate(sources, only=None, source=None, jobs=1, force=False, *,
                   "+ browse indexes, the subdomain projections and the site "
                   "pages -> %s" % layout.GENERATED)
         return
-    # segment source: the whole-site run reports under __site__, a scoped
-    # per-source render (`lagen <src> generate`) under that source's name
-    seg_source = source or "__site__"
+    # The run log gets one generate entry per source, as parse does. A full
+    # run adds two: "__site__" for the corpus-wide checks and reads every page
+    # needs (and the entry `freshness.generate_caught_up` looks for), and
+    # "site" for the corpus-wide pages.
     t0 = time.perf_counter()
     if source is not None and sources[source].write_pages is not None:
         # `lagen site generate` / `lagen stats generate`: the source's pages are
@@ -1496,47 +1513,18 @@ def cmd_generate(sources, only=None, source=None, jobs=1, force=False, *,
     # dependency); a scoped render skips that corpus-wide scan and uses the catalog
     # as-is -- run `lagen <source> relate` to refresh it
     scoped = only is not None or source is not None
+    # `only` names documents: the editor's post-commit rebuild of one page or
+    # a `lagen <source> generate <id>`. Those stay quiet per source.
+    targeted = only is not None
     # a full run says where its time went; a scoped one (the editor's
     # post-commit rebuild of one page) stays quiet
     mark = (lambda phase: None) if scoped else util.phase_timer("generate")
-    if not scoped:
-        # stale_sources() stats every artifact of every source and
-        # generate_fingerprint() below signs the whole catalog -- minutes on a
-        # cold cache, and until now not a single line said so (`lagen all
-        # generate` looked hung before it had printed anything at all)
-        util.checking("generate")
-    stale = [] if scoped else stale_sources(sources, jobs)
-    if stale:
-        print("catalog stale for %s -- relating first" % ", ".join(stale))
-        cmd_relate(sources, stale, jobs=jobs)
-    mark("staleness of the sources")
-
-    # full-corpus generate: a coarse gate over the whole catalog + .corr/.ann
-    # layers + render code. All unchanged since the last full generate ⟹ every
-    # page is fresh, so skip the per-page scan entirely (the manifest, big, isn't
-    # even loaded). A scoped render keeps the per-page path.
-    site_wm = None
-    if not scoped:
-        store = freshness.load_fingerprints()
-        util.checking("generate")
-        sig, sides, own, expired = generate_fingerprint_parts(sources, jobs)
-        site_wm = _join_fingerprint(sig, sides, own, expired)
-        if freshness.up_to_date(store, "generate", "__site__", site_wm, GENERATE_CODE):
-            print("generate: up to date -- skipped (%s)" % layout.GENERATED)
-            freshness._emit_segment("generate", "__site__", 0.0, ran=0, status="skipped")
-            return
-        mark("site fingerprint")
-        # every page to render reads the catalog: in order into the page
-        # cache first, where the random reads that follow find it -- after
-        # the gate, so a run with nothing to render reads nothing
-        sqlcache.prewarm(layout.CATALOG)
-        mark("catalog into the page cache")
-        if not (force or protocol.RUN.force):
-            only = _run_dirty_pages(sources, store, sides, expired)
-            mark("dirty pages")
-
-    manifest = freshness.load_manifest()
-    mark("manifest")
+    # A full run is several steps of the outer `lagen all` bar, as parse is:
+    # "generate" (the corpus-wide checks and reads every page needs), one
+    # "<source> generate" per source with pages, and "site generate" (the
+    # corpus-wide pages). A scoped run is one step, which `cmd_all` opens
+    # around the call.
+    step = contextlib.nullcontext if scoped else util.step
     code_version = freshness.recipe_version(GENERATE_CODE)
     updates = {}
     own_hash = {}                # artifact path -> content hash, memoized per run
@@ -1590,55 +1578,140 @@ def cmd_generate(sources, only=None, source=None, jobs=1, force=False, *,
             "inputs": page_signature(art_path, dep_digest, content_hash),
             "version": code_version}
 
-    def progress(done, total, current="", rendered=0):
-        util.status(done, total, "generate  %d rendered  %s" % (rendered, current),
-                    actual=rendered)
+    def progress(name, done, total, current="", rendered=0):
+        util.status(done, total, "%s generate  %d rendered  %s"
+                    % (name, rendered, current), actual=rendered)
 
-    # the pages a source publishes beside its catalogued documents -- the sfs and
-    # EU-act lydelser, the föreskrift /grund text -- ride along whenever the run
-    # covers that source: the whole corpus, the source itself, or specific
-    # documents of it (`only`, which the source filters its own rows by)
-    extra = []
-    for name, s in sources.items():
-        if s.extra_pages and (only is not None or source in (None, name)):
-            extra += s.extra_pages(only)
-    # each source's own page renderer, by catalog source key: `generate_site`
+    # each source's own page renderer, by catalog source key: `render_source`
     # renders a document through the renderer its source registered. A source
     # with none publishes no page of its own and its rows are dropped.
     renderers = {name: s.render for name, s in sources.items() if s.render}
-    total, rendered = render.generate_site(layout.CATALOG, layout.GENERATED, renderers,
-                                           progress=progress,
-                                           fresh=fresh, record=record, only=only,
-                                           source=source, jobs=jobs, extra=extra,
-                                           write_index=write_index, mark=mark)
-    if not scoped:                       # editorial pages ride a full-corpus run
-        # the faceted browse tree and the subdomain projections: generated as a
-        # client of the REST API, which lives a layer above lib/, so the caller
-        # hands them in
-        con = catalog.connect(layout.CATALOG)
-        aggregates(con, full=True)
-        con.close()
-        mark("browse tree and subdomain projections")
-        # ... and each source that publishes pages of its own rather than
-        # catalog rows (the editorial chrome, /statistik), which `generate_site`
-        # above never reaches. Without this a rebuild recomputed the corpus
-        # measurements and then published the previous run's page -- fresh
-        # numbers on disk, stale numbers on screen.
-        write_source_pages(sources)
-        mark("source pages")
-    sys.stderr.write("\n")
-    if updates:
-        manifest.update(updates)
-    if not scoped:                       # record the site fingerprint for next time
-        freshness.record_step(store, "generate", "__site__", site_wm, GENERATE_CODE)
-        store[GENERATE_PARTS_KEY] = {"sides": sides, "expired": expired}
-        OWN_LAYER_RECORDS.parent.mkdir(parents=True, exist_ok=True)
-        freshness.write_stat_records(OWN_LAYER_RECORDS,
-                                     freshness.stat_records(_own_layers(sources)))
-        freshness.save_fingerprints(store)
-    mark("manifest and fingerprints written")
-    freshness._emit_segment("generate", seg_source, time.perf_counter() - t0, total=total,
-                  ran=rendered, status="ok")
+
+    with step("generate"):
+        if not scoped:
+            # stale_sources() stats every artifact of every source and
+            # generate_fingerprint() below signs the whole catalog -- minutes on a
+            # cold cache, and until now not a single line said so (`lagen all
+            # generate` looked hung before it had printed anything at all)
+            util.checking("generate")
+        stale = [] if scoped else stale_sources(sources, jobs)
+        if stale:
+            print("catalog stale for %s -- relating first" % ", ".join(stale))
+            cmd_relate(sources, stale, jobs=jobs)
+        mark("staleness of the sources")
+
+        # full-corpus generate: a coarse gate over the whole catalog + .corr/.ann
+        # layers + render code. All unchanged since the last full generate ⟹ every
+        # page is fresh, so skip the per-page scan entirely (the manifest, big, isn't
+        # even loaded). A scoped render keeps the per-page path.
+        site_wm = None
+        up_to_date = False
+        if not scoped:
+            store = freshness.load_fingerprints()
+            util.checking("generate")
+            sig, sides, own, expired = generate_fingerprint_parts(sources, jobs)
+            site_wm = _join_fingerprint(sig, sides, own, expired)
+            up_to_date = freshness.up_to_date(store, "generate", "__site__",
+                                              site_wm, GENERATE_CODE)
+        if up_to_date:
+            print("generate: up to date -- skipped (%s)" % layout.GENERATED)
+            freshness._emit_segment("generate", "__site__", 0.0, ran=0, status="skipped")
+        else:
+            if not scoped:
+                mark("site fingerprint")
+                # every page to render reads the catalog: in order into the page
+                # cache first, where the random reads that follow find it -- after
+                # the gate, so a run with nothing to render reads nothing
+                sqlcache.prewarm(layout.CATALOG)
+                mark("catalog into the page cache")
+                if not (force or protocol.RUN.force):
+                    only = _run_dirty_pages(sources, store, sides, expired)
+                    mark("dirty pages")
+            manifest = freshness.load_manifest()
+            mark("manifest")
+            # the pages a source publishes beside its catalogued documents -- the
+            # sfs and EU-act lydelser, the föreskrift /grund text -- ride along
+            # whenever the run covers that source: the whole corpus, the source
+            # itself, or specific documents of it (`only`, which the source
+            # filters its own rows by)
+            extra = []
+            for name, s in sources.items():
+                if s.extra_pages and (only is not None or source in (None, name)):
+                    extra += s.extra_pages(only)
+            plan = render.prepare_site(layout.CATALOG, layout.GENERATED, renderers,
+                                       only=only, source=source, extra=extra,
+                                       mark=mark)
+            if not scoped:
+                # the corpus-wide checks and reads: what every source's pages
+                # below share
+                freshness._emit_segment("generate", "__site__",
+                                        time.perf_counter() - t0, status="ok")
+    if up_to_date:
+        # every page is fresh: each source still gets its step and its
+        # "no changes" entry in the run log, as a parse that has nothing to do
+        for name in sorted(renderers):
+            with step("%s generate" % name):
+                freshness._emit_segment("generate", name, 0.0, ran=0, status="skipped")
+        with step("site generate"):
+            freshness._emit_segment("generate", "site", 0.0, ran=0, status="skipped")
+        return
+
+    # one step per source, as parse: a full run visits every source with pages
+    # (a source with no catalogued rows reports 0 pages); a scoped one only the
+    # sources its rows belong to
+    total = rendered = 0
+    try:
+        for name in sorted(renderers if not scoped else plan.rows):
+            with step("%s generate" % name):
+                t1 = time.perf_counter()
+                pages, done = render.render_source(
+                    plan, name, fresh=fresh, record=record,
+                    progress=None if targeted else progress, jobs=jobs)
+                total += pages
+                rendered += done
+                freshness._emit_segment("generate", name, time.perf_counter() - t1,
+                                        total=pages, ran=done, status="ok")
+                if not targeted:
+                    sys.stderr.write("\n")
+                    print("%s generate (%d pages): rendered %d, fresh %d"
+                          % (name, pages, done, pages - done))
+    except BaseException:
+        plan.close()             # stop the workers; no corpus-wide pages
+        raise
+
+    with step("site generate"):
+        t1 = time.perf_counter()
+        render.finish_site(plan, write_index=write_index, verbose=not targeted,
+                           mark=mark)
+        if not scoped:                   # editorial pages ride a full-corpus run
+            # the faceted browse tree and the subdomain projections: generated as a
+            # client of the REST API, which lives a layer above lib/, so the caller
+            # hands them in
+            con = catalog.connect(layout.CATALOG)
+            aggregates(con, full=True)
+            con.close()
+            mark("browse tree and subdomain projections")
+            # ... and each source that publishes pages of its own rather than
+            # catalog rows (the editorial chrome, /statistik), which the
+            # per-source render above never reaches. Without this a rebuild
+            # recomputed the corpus measurements and then published the previous
+            # run's page -- fresh numbers on disk, stale numbers on screen.
+            write_source_pages(sources)
+            mark("source pages")
+        if updates:
+            manifest.update(updates)
+        if not scoped:                   # record the site fingerprint for next time
+            freshness.record_step(store, "generate", "__site__", site_wm, GENERATE_CODE)
+            store[GENERATE_PARTS_KEY] = {"sides": sides, "expired": expired}
+            OWN_LAYER_RECORDS.parent.mkdir(parents=True, exist_ok=True)
+            freshness.write_stat_records(OWN_LAYER_RECORDS,
+                                         freshness.stat_records(_own_layers(sources)))
+            freshness.save_fingerprints(store)
+            # the corpus-wide pages, under the source that owns the site's
+            # own pages
+            freshness._emit_segment("generate", "site", time.perf_counter() - t1,
+                                    status="ok")
+        mark("manifest and fingerprints written")
     if only is not None and not total:
         print("generate: no catalogued document matched %d requested id(s) -- "
               "parse/relate them first" % len(only))

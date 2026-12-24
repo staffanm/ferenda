@@ -10,8 +10,8 @@ import pytest
 
 from ferenda import build
 from ferenda.site import browse
-from ferenda.lib import (catalog, catalog_rows, compress, inbound, margins,
-                         page, render, stage)
+from ferenda.lib import (catalog, catalog_rows, compress, corpus, freshness,
+                         inbound, layout, margins, page, render, stage, util)
 from ferenda.lib.eu_structure import Anchors, subarticle_key
 from ferenda.lib.pinpoint import pinpoint_label
 from ferenda.avg import render as avg_render
@@ -4014,3 +4014,40 @@ def test_every_page_serving_vhost_has_a_matomo_site_id():
     assert redirecting <= excluded, (
         "these hostnames only redirect but the zone regex would track them: "
         "%s" % ", ".join(sorted(redirecting - excluded)))
+
+
+def test_full_generate_reports_each_source_like_parse(tmp_path, monkeypatch):
+    """`lagen all generate` used to record one run-log entry for the whole
+    site, so the ops page and `lagen all runs` could not say what happened to
+    any one source. A full run now records the corpus-wide checks
+    (`__site__`), one entry per source with pages, counted in that source's
+    own pages, and the corpus-wide pages (`site`)."""
+    build_catalog(tmp_path).close()
+    bd = tmp_path / ".build"
+    # the page signature reads each artifact's own layers, mirrored from its
+    # place under the artifact tree; the fixture artifacts sit in tmp_path
+    monkeypatch.setattr(layout, "ARTIFACT", tmp_path)
+    monkeypatch.setattr(layout, "CATALOG", tmp_path / "catalog.sqlite")
+    monkeypatch.setattr(layout, "GENERATED", tmp_path / "generated")
+    for name in ("RUNS", "ERRORS", "STATUS", "MANIFEST", "FINGERPRINTS"):
+        monkeypatch.setattr(freshness, name, bd / getattr(freshness, name).name)
+    monkeypatch.setattr(freshness, "MANIFEST_DB", bd / "manifest.sqlite")
+    monkeypatch.setattr(freshness, "_MANIFEST_CACHE", None)
+    monkeypatch.setattr(freshness, "_FINGERPRINTS_CACHE", None)
+    monkeypatch.setattr(corpus, "OWN_LAYER_RECORDS", bd / "own-layers.records")
+    monkeypatch.setattr(corpus, "stale_sources", lambda sources, jobs: [])
+    freshness.start_run(4242)
+    try:
+        corpus.cmd_generate(build.SOURCES, aggregates=lambda con, *, full: None)
+        segments = [ev for ev in util.read_json_lines(freshness.RUNS)
+                    if ev["event"] == "segment" and ev["step"] == "generate"]
+    finally:
+        freshness.start_run()
+    by_source = {ev["source"]: ev for ev in segments}
+    assert {"__site__", "site", "sfs", "dv"} <= set(by_source)
+    assert (by_source["sfs"]["total"], by_source["sfs"]["ran"]) == (1, 1)
+    assert (by_source["dv"]["total"], by_source["dv"]["ran"]) == (1, 1)
+    # every source with pages is reported, also one with nothing in the catalog
+    assert set(by_source) - {"__site__", "site"} == set(RENDERERS)
+    assert [ev["source"] for ev in segments][0] == "__site__"
+    assert [ev["source"] for ev in segments][-1] == "site"
