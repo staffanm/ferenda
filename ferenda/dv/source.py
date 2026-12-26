@@ -69,6 +69,25 @@ def _dv_grupps():
     return identity.grupp_map(json.loads(DV_INDEX.read_text()))
 
 
+def _dv_before_parse():
+    """Rebuild the identity index when the stored records, or the rules that
+    group them, have changed since it was written. The index is what lists the
+    cases, and records also arrive without a harvest (`sync-down`): a parse
+    over a stale index passes the new decisions by without an error."""
+    # the harvest's dotfiles (.watermark.json) change without a new record
+    stored = sorted(p for p in [*compress.glob(DOM_DOWNLOADED, "**/*.json"),
+                                *DV_LEGACY_DOWNLOADED.rglob("*")]
+                    if not p.name.startswith(".") and not p.is_dir())
+    wm = freshness.file_fingerprint(stored)
+    code = (HERE / "identity.py", identity.AMBIGUITIES)
+    store = freshness.load_fingerprints()
+    if DV_INDEX.exists() and freshness.up_to_date(store, "reindex", "dv", wm, code):
+        return
+    dv_reindex()
+    freshness.record_step(store, "reindex", "dv", wm, code)
+    freshness.save_fingerprints(store)
+
+
 def _dv_after_parse():
     """What a full-source dv parse runs once its documents are written: the
     artifact tree is reconciled to the canonical set, pruning verdicts folded
@@ -133,8 +152,8 @@ def dv_original_verdicts(basefile):
 def dv_download_run(basefile):
     """Re-fetch one named case's API record (by the uuid the identity index
     already holds) and its attachments. New-case *discovery* is dv_harvest
-    (bare `lagen dv download`) + identity reindex -- a case has no uuid to
-    fetch until the harvest has seen it, so it can't enter through here."""
+    (bare `lagen dv download`), and the next parse indexes it -- a case has no
+    uuid to fetch until then, so it can't enter through here."""
     member = api_member(paths.cases()[basefile])
     assert member, ("%s is a legacy-only case: its frozen original is already "
                     "on disk and nothing upstream serves it" % basefile)
@@ -152,23 +171,15 @@ def dv_harvest(scopes):
     find cases not yet on disk (paginates the whole corpus). Incremental by
     default; `--force` walks it all oldest-first. Throttled, self-logging.
 
-    Rebuilds the identity index afterwards so new cases are immediately
-    visible to parse. The rebuild is a single whole-corpus pass (the index is
-    a global union-find, not incrementally updatable) and needs no parsing
-    (keys come from raw record fields + legacy filenames), so it runs once at
-    the end rather than per page."""
+    It only stores what the API publishes: parse rebuilds the identity index
+    from the stored records (`_dv_before_parse`)."""
     if protocol.RUN.dry_run:
-        print("dv download: would download into %s, then rebuild %s"
-              % (DOM_DOWNLOADED, DV_INDEX))
+        print("dv download: would download into %s" % DOM_DOWNLOADED)
         print("dv download: would refresh named-rättsfall snapshot %s"
               % NAMEDCASES)
         return
     seen, changed = download.sync(DOM_DOWNLOADED, full=protocol.RUN.force)
     print("dv download: %d seen, %d changed" % (seen, changed))
-    if changed or not DV_INDEX.exists():
-        dv_reindex()
-    else:
-        print("dv download: no new records, identity index left as is")
     # also refresh the named-rättsfall snapshot: HD updates that list on its own
     # cadence (independent of which cases we just downloaded), so a harvest is the
     # natural moment to re-pull it. A fetch failure lands in the ledger as its
@@ -191,9 +202,9 @@ def dv_harvest(scopes):
 
 def dv_reindex(args=()):
     """Rebuild the identity index from the records already on disk -- one
-    whole-corpus union-find pass, no network and no parsing. Runs automatically
-    after a harvest that changed anything, and on demand as `lagen dv reindex`
-    (e.g. after revising the entity-resolution rules)."""
+    whole-corpus union-find pass, no network and no parsing. Parse runs it when
+    the records or the entity-resolution rules changed (`_dv_before_parse`);
+    `lagen dv reindex` runs it unconditionally."""
     if protocol.RUN.dry_run:
         print("dv reindex: would rebuild %s from %s + %s"
               % (DV_INDEX, DOM_DOWNLOADED, DV_LEGACY_DOWNLOADED))
@@ -312,6 +323,7 @@ SOURCES: tuple[Source, ...] = (Source("dv", lambda: sorted(paths.cases()), {
                  "API record JSON (opublicerad dom: pdftohtml XML; "
                  "legacy notisfall: intermediate XML)"),
    artifacts=functools.partial(layout.artifacts, "dv"),
+   before={"parse": (_dv_before_parse,)},
    after={"parse": (_dv_after_parse,)},
    actions={"reindex": dv_reindex, "namedcases": dv_namedcases,
             "casenumbers": dv_casenumbers}),)

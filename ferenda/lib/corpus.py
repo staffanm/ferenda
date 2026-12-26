@@ -844,6 +844,7 @@ def _run_stage_full(source, step, jobs):
     the stage from before the hooks run until they finish, and a later run
     that finds nothing stale still runs them while the mark stands."""
     util.status(0, None, "%s %s  listing basefiles" % (source.name, step))
+    run_before(source, step)
     basefiles = protocol.stage_basefiles(source, step)
     result = freshness.run_action(source, step, basefiles, jobs)
     store = freshness.load_fingerprints()
@@ -867,6 +868,13 @@ def _run_stage_full(source, step, jobs):
     store.pop(owed, None)
     freshness.save_fingerprints(store)
     return bool(result.errors)
+
+
+def run_before(source, step):
+    """Run the source's `before[step]` hooks, which bring what it lists its
+    documents from up to date with the download tree."""
+    for hook in source.before.get(step, ()):
+        hook()
 
 
 def _after_hooks(source, verb):

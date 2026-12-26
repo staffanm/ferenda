@@ -940,8 +940,10 @@ def _prepare_targeted_generate(source, basefiles, jobs):
 
 
 def _stage_keys(source, stage_name, basefiles):
-    """`protocol.stage_keys` for the command line: a name the source does not
-    list ends the run with the message, not a traceback."""
+    """`protocol.stage_keys` for the command line, after the stage's `before`
+    hooks: a name the source does not list ends the run with the message, not
+    a traceback."""
+    corpus.run_before(source, stage_name)
     try:
         return protocol.stage_keys(source, stage_name, basefiles)
     except ValueError as exc:

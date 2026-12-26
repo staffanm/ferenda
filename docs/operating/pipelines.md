@@ -172,10 +172,10 @@ uv run python -m ferenda.build eurlex history-as-git /path/to/repo 32014R0910   
 **DV** (operates on `site/data/downloaded/dom/` (API) and `site/data/downloaded/dv/` (legacy)):
 
 ```sh
-# download + build the identity index
+# download; parse builds the identity index from the stored records
 uv run python -m ferenda.dv.download site/data/downloaded/dom   # [--full] [--no-bilagor] [--limit N]
 uv run python -m ferenda.build dv reindex                  # -> site/data/artifact/dom/identity-index.json
-                                                                  # (also auto-run after any harvest that changed records)
+                                                                  # (parse runs it itself when the stored records changed)
 
 # parse (driver-owned; `[ids…]` parses just those, empty = all stale; a case
 # without an API record routes through the legacy parser automatically)

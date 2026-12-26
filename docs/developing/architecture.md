@@ -259,6 +259,11 @@ runs them knows no source name.
   stage sets `phase="dump"`: it measures the catalog `relate` rebuilt and the
   artifacts `parse` wrote, so it cannot ride the leading parse loop. A rebuild
   that names the source runs it after `dump` and before `generate`.
+- **A `Source.before[stage]` hook.** It runs once per source, before the stage
+  lists its documents. `dv` registers `before={"parse": (_dv_before_parse,)}`:
+  the identity index lists its cases, so parse first rebuilds the index if the
+  stored records or the grouping rules changed. The download step does not
+  build it, so records that arrive through `sync-down` are parsed too.
 - **A corpus-level `Source.after[verb]` hook.** It runs once per source, after
   that verb's sweep over the source -- for a gated parse/versions stage only
   when the stage actually ran, and never under `-n`. `dv` registers

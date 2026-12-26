@@ -271,6 +271,68 @@ def test_a_source_with_nothing_stale_is_skipped_by_the_scan(tmp_path, monkeypatc
     assert "ran 1, skipped (fresh) 1" in out
 
 
+def test_before_hooks_run_ahead_of_the_listing(tmp_path, monkeypatch, capsys):
+    """A source whose listing is derived from the download tree refreshes it in
+    `before`: a document that only the hook reveals is parsed in the same run,
+    full-source or named."""
+    _, src = make_source(tmp_path)
+    _isolate_manifest(tmp_path, monkeypatch)
+    _isolate_gates(tmp_path, monkeypatch)
+    listed, everything = [], src.list_basefiles()
+    src = dataclasses.replace(
+        src, list_basefiles=lambda: list(listed),
+        before={"parse": (lambda: listed.__setitem__(slice(None), everything),)})
+
+    assert corpus._run_stage_full(src, "parse", 1) is False
+    assert "ran 4" in capsys.readouterr().out    # two downloads, two parses
+
+    listed.clear()
+    build._stage_keys(src, "parse", everything[:1])
+    assert listed == everything
+
+
+def test_dv_parse_indexes_records_that_came_without_a_harvest(tmp_path, monkeypatch):
+    """`sync-down` brings decisions but no identity index. The rebuild after it
+    parsed the 23,746 cases the old index listed, reported 0 errors, and left
+    out 295 new ones (2026-12-24)."""
+    dom, index = tmp_path / "downloaded" / "dom", tmp_path / "index.json"
+    legacy = tmp_path / "downloaded" / "dv"
+    (dom / "HGO").mkdir(parents=True)
+    legacy.mkdir()
+    _isolate_gates(tmp_path, monkeypatch)
+    monkeypatch.setattr(layout, "DATA", tmp_path)
+    monkeypatch.setattr(layout, "DOM_INDEX", index)
+    monkeypatch.setattr(dv_source, "DV_INDEX", index)
+    monkeypatch.setattr(dv_source, "DOM_DOWNLOADED", dom)
+    monkeypatch.setattr(dv_source, "DV_LEGACY_DOWNLOADED", legacy)
+    built = []
+    reindex = dv_source.dv_reindex
+    monkeypatch.setattr(dv_source, "dv_reindex", lambda: (built.append(1), reindex()))
+    dv = dv_source.SOURCES[0]
+
+    def arrive(number):
+        (dom / "HGO" / ("%d.json" % number)).write_text(json.dumps({
+            "id": "id-%d" % number, "typ": "DOM_ELLER_BESLUT",
+            "domstol": {"domstolKod": "HGO"}, "avgorandedatum": "2026-03-05",
+            "malNummerLista": ["B %d-25" % number],
+            "referatNummerLista": ["RH 2026:%d" % number], "innehall": "<p>x</p>"}))
+        freshness.forget_stats()
+
+    try:
+        arrive(8)
+        corpus.run_before(dv, "parse")
+        assert len(dv.list_basefiles()) == 1
+        (dom / ".watermark.json").write_text("{}")   # the harvest's own marker
+        corpus.run_before(dv, "parse")
+        assert len(built) == 1                       # nothing new: not rebuilt
+        arrive(9)
+        corpus.run_before(dv, "parse")
+        assert (len(built), len(dv.list_basefiles())) == (2, 2)
+    finally:
+        dv_source.paths.cases.cache_clear()          # tmp cases must not leak
+        dv_source._dv_grupps.cache_clear()
+
+
 def test_after_hooks_fire_only_when_the_stage_ran(tmp_path, monkeypatch, capsys):
     """A skipped stage left every artifact as it was, so its `after` hook
     (dv's case-number sweep) can only rewrite what it wrote last time -- it
@@ -1319,8 +1381,6 @@ def test_dv_harvest_fails_the_run_when_the_namedcases_refresh_fails(
     wire(dv)
     monkeypatch.setattr(freshness, "RUN_ID", "test-run")
     monkeypatch.setattr(dv_source.download, "sync", lambda root, full=False: (3, 0))
-    monkeypatch.setattr(dv_source, "DV_INDEX", tmp_path / "index.json")
-    (tmp_path / "index.json").write_text("{}")
     monkeypatch.setattr(dv_source, "dv_namedcases", _raise_request_error)
 
     assert corpus._run_harvest(dv, []) is True

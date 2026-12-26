@@ -140,6 +140,11 @@ class Source:
     actions: dict[str, Callable[..., object]] = field(default_factory=dict)  # name -> verb(args)
     scopes: frozenset[str] = field(default_factory=frozenset)  # harvest sub-corpora
     notes: str = ""                       # extra `lagen <src> -h` help (flags etc.)
+    # hooks keyed by stage name, run once per source before that stage lists its
+    # documents, for a source whose listing is itself derived from the download
+    # tree (dv's identity index). They run under `-n` too, since a plan made
+    # from a stale listing is wrong: a hook honours RUN.dry_run itself
+    before: dict[str, tuple[Callable[[], None], ...]] = field(default_factory=dict)
     # corpus-level hooks keyed by verb name, run once per source after that
     # verb's sweep over it (dv reconciles its artifact tree after parse)
     after: dict[str, tuple[Callable[[], None], ...]] = field(default_factory=dict)

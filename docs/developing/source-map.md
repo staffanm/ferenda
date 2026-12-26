@@ -109,7 +109,7 @@ implement, read [`../operating/pipelines.md`](../operating/pipelines.md).
 **DV vertical (court decisions)**
 | File | What |
 |---|---|
-| `source.py` | the source's registration: the `DV_CODE` recipe, the download and parse stages, the harvest that reindexes identity afterwards, the `after={"parse": …}` hook that reconciles the artifact tree, and the `reindex` / `namedcases` / `casenumbers` actions |
+| `source.py` | the source's registration: the `DV_CODE` recipe, the download and parse stages, the harvest, the `before={"parse": …}` hook that rebuilds the identity index when the stored records changed, the `after={"parse": …}` hook that reconciles the artifact tree, and the `reindex` / `namedcases` / `casenumbers` actions |
 | `download.py` | downloader for the rättspraxis API; excludes `PROVNINGSTILLSTAND`/`FORHANDSAVGORANDE` publications (leave-to-appeal notices and CJEU referral requests, neither a decision) and purges any already-stored copy of one |
 | `identity.py` | entity-resolution index (one canonical case ← many source records); R2 folds a raw pre-referat verdict (an API record with no referat of its own) into the later referat that publishes its målnummer, guarded to one referat component per målnummer + matching avgörandedatum |
 | `model.py` | `Avgorande` model (metadata + ordered Rubrik/Stycke body + footnotes); `Rubrik`/`Stycke` carry an optional source PDF `page` (raw-verdict facsimile links) |
