@@ -118,13 +118,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 156, and a profile that 156 wrote stopped 152 from starting (2026-10 to
 # 2026-12). Changing the pin also rebuilds this layer. Pin dev to the same
 # version with `camoufox set official/stable/<version>` and `camoufox fetch`.
-# `set` needs the version list from `sync`, and without it `set` exits 0 and
-# leaves the newest release active, so the build checks the active version.
+# The version is an argument to `fetch`, not a `set` before it: in a home folder
+# without Camoufox, `fetch` first deletes the folder, and the pin with it, and
+# then takes the newest release. That put beta.48 here (2026-12-21). From
+# beta.45 on the program file is named `camoucat`, which the camoufox package
+# cannot start. So the check comes after the fetch, and asks for the file.
 ARG CAMOUFOX_VERSION=159.0-beta.43
-RUN su app -c "/app/.venv/bin/python -m camoufox sync \
-    && /app/.venv/bin/python -m camoufox set official/stable/${CAMOUFOX_VERSION} \
-    && /app/.venv/bin/python -m camoufox active | grep -q '^official/stable/${CAMOUFOX_VERSION} ' \
-    && /app/.venv/bin/python -m camoufox fetch"
+RUN su app -c "/app/.venv/bin/python -m camoufox fetch official/${CAMOUFOX_VERSION} \
+    && /app/.venv/bin/python -m camoufox active | grep '^official/stable/${CAMOUFOX_VERSION} ' \
+    && /app/.venv/bin/python -c 'from camoufox.pkgman import launch_path; print(launch_path())'"
 
 # 2) the project itself. `COPY --chown` keeps the code app-owned; the editable
 #    install only adds a few console-script/.pth entries to the (already app-
