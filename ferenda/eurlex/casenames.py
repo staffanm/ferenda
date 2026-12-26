@@ -17,6 +17,9 @@ source behind a stable JSON: swapping it for another (a hand-curated list, a
 different endpoint) is a change to this harvester alone, not to the eucasenaming
 readers.
 
+A name Wikidata lacks goes in `OWN_NAMES` here, not in the JSON: a refresh
+rewrites the JSON, and `harvest` merges `OWN_NAMES` into it.
+
 The committed JSON is the shipped snapshot; re-run ``lagen eurlex casenames`` to
 refresh it as Wikidata grows.
 """
@@ -28,6 +31,12 @@ from ..lib import net, util
 from ..lib.datasets import NAMEDEUCASES
 
 WDQS = "https://query.wikidata.org/sparql"
+
+# names in Swedish legal usage that Wikidata does not carry, by CELEX. They win
+# over a Wikidata label for the same case.
+OWN_NAMES = {
+    "62024CJ0199": "Lexbase",
+}
 
 # every Wikidata item that carries a case-law (sector 6) CELEX number, with the
 # item's label resolved once via the label service under a language preference
@@ -51,9 +60,9 @@ _QID = re.compile(r"^Q\d+$")
 def parse_bindings(bindings):
     """The SPARQL result bindings -> case records: one ``{celex, name}`` per named
     case, deduplicated by CELEX (the first name wins on the rare item carrying two
-    CELEX or two items sharing one), Q-id fallbacks dropped. Sorted by CELEX for a
-    stable committed snapshot."""
-    names = {}
+    CELEX or two items sharing one), Q-id fallbacks dropped, `OWN_NAMES` merged in.
+    Sorted by CELEX for a stable committed snapshot."""
+    names = dict(OWN_NAMES)
     for row in bindings:
         celex, name = row["celex"]["value"], row["itemLabel"]["value"]
         if not _QID.match(name):
@@ -73,7 +82,8 @@ def harvest(out_path=NAMEDEUCASES, session=None):
     util.write_atomic(
         out_path,
         json.dumps({"_comment": "Named EU cases (CELEX -> usual name), harvested "
-                    "from Wikidata (P476 CELEX number -> item label). Refresh "
+                    "from Wikidata (P476 CELEX number -> item label), plus "
+                    "OWN_NAMES in eurlex/casenames.py. Refresh "
                     "with `lagen eurlex casenames`. See eurlex/casenames.py.",
                     "_source_url": WDQS, "cases": cases},
                    ensure_ascii=False, indent=1) + "\n")

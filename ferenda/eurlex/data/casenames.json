@@ -1,5 +1,5 @@
 {
- "_comment": "Named EU cases (CELEX -> usual name), harvested from Wikidata (P476 CELEX number -> item label). Refresh with `lagen eurlex casenames`. See eurlex/casenames.py.",
+ "_comment": "Named EU cases (CELEX -> usual name), harvested from Wikidata (P476 CELEX number -> item label), plus OWN_NAMES in eurlex/casenames.py. Refresh with `lagen eurlex casenames`. See eurlex/casenames.py.",
  "_source_url": "https://query.wikidata.org/sparql",
  "cases": [
   {
@@ -981,6 +981,10 @@
   {
    "celex": "62023CJ0713",
    "name": "Cupriak-Trojan and Trojan v Wojewoda Mazowiecki"
+  },
+  {
+   "celex": "62024CJ0199",
+   "name": "Lexbase"
   }
  ]
 }
