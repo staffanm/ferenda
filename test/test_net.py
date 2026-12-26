@@ -16,6 +16,7 @@ from unittest import mock
 import httpx
 import pytest
 import requests
+import urllib3
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -530,6 +531,34 @@ def test_an_aia_url_with_a_non_http_scheme_is_refused():
 ])
 def test_a_retry_after_urllib3_would_refuse_is_read_or_ignored(value, seconds):
     assert net._RETRY.parse_retry_after(value) == seconds
+
+
+@pytest.mark.parametrize("session", [net.make_session("test"),
+                                     net.make_http2_session("test")])
+def test_only_the_connection_wait_is_capped(session):
+    """180 s is how long a large PDF may take to arrive, not how long a dead
+    host gets to accept a connection."""
+    timeout = net._transport_timeout(session, 180)
+    if isinstance(timeout, httpx.Timeout):
+        timeout = timeout.connect, timeout.read
+    assert timeout == (net.CONNECT_TIMEOUT, 180)
+
+
+def test_a_host_that_is_down_is_tried_once_per_attempt(monkeypatch):
+    """The session's own retries used to multiply `request`'s: 5 x 6 tries of
+    60 s each, 31 minutes for one request (kkvdomar, 2026-12-25)."""
+    waits = []
+
+    def dead(address, timeout, *args, **kwargs):
+        waits.append(timeout)
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(urllib3.util.connection, "create_connection", dead)
+    monkeypatch.setattr(net, "pace", lambda session, url: None)
+    monkeypatch.setattr(net.time, "sleep", lambda seconds: None)
+    with pytest.raises(requests.exceptions.ConnectTimeout):
+        net.request(net.make_session("test"), "POST", "http://down.example/",
+                    timeout=60)
+    assert waits == [net.CONNECT_TIMEOUT] * net.RETRIES
 
 
 class _Upstream(http.server.BaseHTTPRequestHandler):

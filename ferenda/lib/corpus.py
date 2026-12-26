@@ -40,6 +40,7 @@ from . import (
     compress,
     dump,
     freshness,
+    harvest,
     hierarki,
     labels,
     layout,
@@ -780,9 +781,16 @@ def _run_harvest(source, scopes):
         # every source computed "N seen, M changed" and printed it; the ledger
         # recorded neither, so the dashboard could not say what a nightly
         # download brought in (all 70 prod segments carried total=null, ran=null)
+        harvest.UNREAD_LISTINGS.clear()
         seen, changed = _harvest_counts(source.harvest(scopes))
+        unread = list(harvest.UNREAD_LISTINGS)
         freshness._emit_segment("download", name, time.perf_counter() - t0,
-                      total=seen, ran=changed, status="ok")
+                      total=seen, ran=changed, errors=len(unread),
+                      status="errors" if unread else "ok")
+        if unread:
+            freshness._apply_outcomes(name, [(
+                "download", key, "listing not read: " + "; ".join(unread), "")], [])
+            return True
         freshness._apply_outcomes(name, [], [("download", key)])
     except Exception as e:  # noqa: BLE001 — per-source resilience point: one source's harvest failure must not abort the remaining sources; printed + nonzero exit at end (rule:no-catch-log-continue)
         traceback.print_exc()

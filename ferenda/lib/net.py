@@ -70,7 +70,10 @@ class _Retry(Retry):
         return min(max(seconds, 0), self.retry_after_max)
 
 
-_RETRY = _Retry(total=4, backoff_factor=0.5,
+# connect=0: a connection that fails is retried by `request` alone. With both
+# layers retrying it, one request to a host that was down took 31 minutes, and
+# kkvdomar's two listings 66 minutes of a nightly (2026-12-25).
+_RETRY = _Retry(total=4, connect=0, backoff_factor=0.5,
                status_forcelist=(429, 500, 502, 503, 504),
                allowed_methods=frozenset({"GET", "POST"}),
                raise_on_status=False)
@@ -83,6 +86,10 @@ RETRIES = 6
 RETRY_BACKOFF = 2.0        # seconds, doubled each attempt, capped at RETRY_MAX
 RETRY_MAX = 60.0
 RETRY_STATUS = frozenset({403, 408, 425, 429, 466, 500, 502, 503, 504})
+# How long one attempt waits for the connection itself. A caller's `timeout` is
+# about a slow answer (180 s for a large PDF); a host that is up accepts a
+# connection in well under this.
+CONNECT_TIMEOUT = 10.0
 
 # The ceiling on one downloaded body. Nothing the corpus takes comes close --
 # the largest single file is a Formex manifestation of a few tens of MB, and
@@ -835,6 +842,18 @@ def counted() -> Iterator[Callable[[], int]]:
         total = attempts() - start
 
 
+def _transport_timeout(session, seconds):
+    """`seconds` as the timeout `session`'s transport takes, with the wait for
+    the connection capped at `CONNECT_TIMEOUT`. A browser or a test's fake
+    session has no separate connect phase and gets the plain number."""
+    connect = min(CONNECT_TIMEOUT, seconds)
+    if isinstance(session, requests.Session):
+        return connect, seconds
+    if isinstance(session, httpx.Client):
+        return httpx.Timeout(seconds, connect=connect)
+    return seconds
+
+
 def request(session, method, url, *, parse_json=False, retries=RETRIES,
             max_bytes=MAX_RESPONSE_BYTES, **kwargs):
     """Perform an HTTP request, riding out the transient failures a long
@@ -882,7 +901,8 @@ def request(session, method, url, *, parse_json=False, retries=RETRIES,
         response = None
         try:
             _attempts.n = getattr(_attempts, "n", 0) + 1
-            response = session.request(method, url, **kwargs)
+            response = session.request(method, url, **{
+                **kwargs, "timeout": _transport_timeout(session, kwargs["timeout"])})
             _enforce_size(response, max_bytes, streamed)
             raise_for_status(response)
             if parse_json and response.history \

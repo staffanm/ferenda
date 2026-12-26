@@ -257,6 +257,12 @@ class WalkResult:
     newest_date: str | None = None
 
 
+# the listings `guarded_enumerate` gave up on, for the build step to count: the
+# walk itself carries on, and its (seen, new) would report an upstream that is
+# down as a night without news. `corpus._run_harvest` clears it per source.
+UNREAD_LISTINGS: list[str] = []
+
+
 def guarded_enumerate(items: Iterable[Any], log: Callable[[str], Any] = print) -> Iterator[Any]:
     """Iterate ``items`` so that an exception escaping the enumerator (a
     single-call API or index page that died outright -- the listing endpoint is
@@ -272,6 +278,9 @@ def guarded_enumerate(items: Iterable[Any], log: Callable[[str], Any] = print) -
         except StopIteration:
             return
         except Exception as exc:  # noqa: BLE001 — index endpoint failed: becomes a Skip, the run stays dirty and retries (rule:no-catch-log-continue)
+            # a spent budget is a planned stop, not an upstream that failed
+            if not isinstance(exc, net.BudgetExceeded):
+                UNREAD_LISTINGS.append("%s: %s" % (type(exc).__name__, exc))
             yield Skip("enumeration aborted: %r" % exc)
             return
         yield item

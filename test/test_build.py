@@ -37,7 +37,9 @@ from ferenda.lib import (
     corpus,
     dump,
     freshness,
+    harvest,
     layout,
+    net,
     runlog,
     stage,
     util,
@@ -1418,6 +1420,33 @@ def test_a_failed_harvest_is_listed_under_its_run(wire, tmp_path, capsys):
             in capsys.readouterr().out)
 
     build.main(["all", "download", "-j1"])     # the next harvest succeeds
+    assert runlog.read_errors(freshness.ERRORS) == {}
+
+
+def test_a_listing_that_cannot_be_read_fails_the_harvest(wire, tmp_path):
+    """`walk` carries on past a dead listing, so its harvest returned (0, 0) and
+    the ledger called an upstream outage ok (kkvdomar, 2026-12-25)."""
+    listings = [requests.exceptions.ConnectTimeout("upstream timed out"),
+                net.BudgetExceeded("budget spent")]
+
+    def sync(scopes):
+        def rows():
+            raise listings.pop(0)
+            yield
+        result = harvest.walk(rows(), resolve=lambda item: True,
+                              item_key=lambda item: None, watermark=None)
+        return result.seen, result.new
+
+    wire(Source("syn_down", lambda: [], {}, harvest=sync,
+                origin="http://example.com"))
+    with pytest.raises(SystemExit):
+        build.main(["all", "download", "-j1"])
+    seg = [e for e in _events(freshness.RUNS) if e["event"] == "segment"][-1]
+    assert (seg["status"], seg["errors"], seg["total"]) == ("errors", 1, 0)
+    assert runlog.read_errors(freshness.ERRORS)["syn_down/download/all"][
+        "error"].startswith("listing not read: ConnectTimeout: upstream")
+
+    build.main(["all", "download", "-j1"])     # a spent budget is no failure
     assert runlog.read_errors(freshness.ERRORS) == {}
 
 
