@@ -1044,21 +1044,30 @@ def paginated_enumerate(session, agency):
 
 
 def json_enumerate(session, agency):
-    """The index is a JSON search API (the whole corpus in one call). params:
-    ``api_url``, ``unwrap`` (an outer wrapper key, e.g. 'searchModel'),
+    """The index is a JSON search API. params: ``api_url`` (the whole corpus in
+    one call, unless it holds a ``{page}``: then pages 1, 2, ... are read, each
+    only when the walk gets that far, up to the count the answer states under
+    ``pages_key``), ``unwrap`` (an outer wrapper key, e.g. 'searchModel'),
     ``results_key`` (default 'results'), ``id_field``, ``url_field``,
     ``title_field``, ``direct`` (``url_field`` is the PDF itself, not a landing)."""
     p = agency.params
     direct = p.get("direct", False)
-    data = request(session, "GET", p["api_url"], parse_json=True)
-    if p.get("unwrap"):
-        data = data[p["unwrap"]]
     seen = set()
-    for r in data.get(p.get("results_key", "results"), []):
-        docref = ref(agency, str(r[p["id_field"]]), r[p["url_field"]], seen,
-                      title=r.get(p.get("title_field", "heading")), direct=direct)
-        if docref:
-            yield docref
+    page = pages = 1
+    while page <= pages:
+        data = request(session, "GET", p["api_url"].replace("{page}", str(page)),
+                       parse_json=True)
+        if p.get("unwrap"):
+            data = data[p["unwrap"]]
+        if p.get("pages_key"):
+            pages = data[p["pages_key"]]
+        for r in data.get(p.get("results_key", "results"), []):
+            docref = ref(agency, str(r[p["id_field"]]), r[p["url_field"]], seen,
+                         title=r.get(p.get("title_field", "heading")),
+                         direct=direct)
+            if docref:
+                yield docref
+        page += 1
 
 
 # --------------------------------------------------------------------------

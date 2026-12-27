@@ -5,6 +5,7 @@ exercised against the real sites during a harvest, not here."""
 
 import json
 import os
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -955,6 +956,40 @@ def test_archive_links_are_the_agencys_own_listing_of_repealed_regulations():
         "https://www.mcf.se/regler/upphavda-regler/"]
     opted_out = replace(agency, params={"no_archive": True})
     assert harvest.archive_links(soup, opted_out) == []
+
+
+def test_nfs_enumerate_reads_the_next_page_only_when_the_walk_gets_there(monkeypatch):
+    # the search answers at most 100 rows a page and states the page count
+    pages = {1: ["NFS 2026:17", "NFS 2026:16"], 2: ["SNFS 1993:4", None]}
+    asked = []
+
+    def fake_request(_session, _method, url, **_kwargs):
+        number = int(re.search(r"[?&]p=(\d+)", url).group(1))
+        asked.append(number)
+        return {"searchModel": {"totalPages": 2, "results": [
+            {"nfsText": text, "url": "/x/%s/" % i, "heading": "Föreskrifter"}
+            for i, text in enumerate(pages[number])]}}
+
+    monkeypatch.setattr(harvest, "request", fake_request)
+    refs = harvest.json_enumerate(None, REGISTRY["nfs"])
+    assert next(refs).basefile == "nfs/2026:17"
+    assert asked == [1]
+    assert [r.basefile for r in refs] == ["nfs/2026:16", "snfs/1993:4"]
+    assert asked == [1, 2]
+
+
+def test_kbvfs_enumerate_reads_the_plain_list(monkeypatch):
+    # trimmed from the register page of 2026-12-27
+    page = """<main><ul>
+      <li><a href="/globalassets/register-over-kustbevakningens-forfattningssamling.pdf">register</a></li>
+      <li><a href="/contentassets/aad6/kustbevakningens-foreskrifter-kbvfs-2026_1.pdf">KBVFS 2026:1 Kustbevakningens föreskrifter</a></li>
+      <li><a href="https://stage.kustbevakningen.se/globalassets/kbvfs-20242-kustbevakningens-foreskrifter.pdf">KBVFS 2024:2 Kustbevakningens föreskrifter</a></li>
+    </ul></main>"""
+    monkeypatch.setattr(harvest, "request",
+                        lambda *_a, **_k: SimpleNamespace(text=page))
+    agency = REGISTRY["kbvfs"]
+    assert [r.basefile for r in agency.enumerate(None, agency)] == [
+        "kbvfs/2026:1", "kbvfs/2024:2"]
 
 
 def test_indexed_enumerate_follows_the_archive_once(monkeypatch):

@@ -197,10 +197,13 @@ NFS = Agency(
     enumerate=json_enumerate, resolve=resolve_landing,
     params={
         # RevokedDate defaults to `valid` (215 in-force); `all` returns the
-        # whole 439 including the 224 revoked, so the upphävda archive and the
+        # whole 448 including the 251 revoked, so the upphävda archive and the
         # repealers that mark our held documents repealed are enumerated too
-        # (#80). One call, `p=1` is the facet query's own required page cursor.
-        "api_url": "https://www.naturvardsverket.se/api/naturvardsverket/regulation/search/?facets=RevokedDate:all&p=1&s=500&id=7925&lang=sv",
+        # (#80). A page holds at most 100 whatever `s` asks for, newest first.
+        # The address moved from /api/naturvardsverket/regulation/search/ in
+        # December 2026; the listing page states it as `apiEndpointSearch`.
+        "api_url": "https://www.naturvardsverket.se/api/nvse/listing/search?facets=RevokedDate:all&p={page}&s=100&id=7925&lang=sv",
+        "pages_key": "totalPages",
         "unwrap": "searchModel",
         "id_field": "nfsText", "url_field": "url", "title_field": "heading",
         # filenames come both hyphenated (nfs-2014-29.pdf) and underscored /
@@ -1155,32 +1158,17 @@ KFMFS = Agency(
 )
 
 
-# --------------------------------------------------------------------------
-# KBVFS (Kustbevakningen) -- bespoke enumerate: the filterable "gällande"
-# register is a JS table whose rows are non-anchor elements carrying the PDF URL
-# in a data-href attribute (and "KBVFS YYYY:N …" in the row text), so the generic
-# indexed_enumerate (which reads href) can't see them. The data-href is the PDF
-# itself (no landing), so each row builds a direct DocRef for resolve_direct.
-# --------------------------------------------------------------------------
-
-def kbvfs_enumerate(session, agency):
-    """One direct DocRef per KBVFS row, reading the PDF URL from data-href and
-    the designation from the row text."""
-    soup = BeautifulSoup(request(session, "GET", agency.index_url).text, "html.parser")
-    seen = set()
-    for row in soup.select("[data-href]"):
-        text = row.get_text(" ", strip=True)
-        docref = harvest.ref(agency, text, row["data-href"], seen,
-                             title=text, direct=True)
-        if docref:
-            yield docref
-
-
+# KBVFS (Kustbevakningen): a plain list of links to the PDFs since December 2026
+# (before that a JS table that carried them in data-href). The page lists only
+# regulations in force. The links to the older ones point at a staging host that
+# answers 404; the four held were fetched before the move.
 KBVFS = Agency(
     fs="kbvfs", name="Kustbevakningen", publisher="Kustbevakningen",
     base_url="https://www.kustbevakningen.se",
-    index_url="https://www.kustbevakningen.se/om-oss/kustbevakningens-forfattningssamling/",
-    enumerate=kbvfs_enumerate, resolve=resolve_direct,
+    index_url="https://www.kustbevakningen.se/om-oss/var-verksamhet/lagar-och-foreskrifter/forfattningssamling/",
+    enumerate=indexed_enumerate, resolve=resolve_direct,
+    params={"link_select": 'a[href*="kbvfs-" i][href$=".pdf" i]',
+            "direct": True, "no_archive": True},
 )
 
 
