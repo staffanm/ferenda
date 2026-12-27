@@ -84,6 +84,7 @@ import time
 from pathlib import Path
 from urllib.parse import urljoin
 
+import requests
 from bs4 import BeautifulSoup
 
 from ..lib import compress
@@ -97,7 +98,7 @@ from ..lib.harvest import (
     stored_index,
     walk_records,
 )
-from ..lib.net import open_session, open_transport, request
+from ..lib.net import is_not_found, open_session, open_transport, request
 from ..lib.pdftext import pdf_first_page_text_bytes
 from ..lib.util import (
     Reporter,
@@ -287,9 +288,19 @@ def imy_sync(root, full=False, only=None, limit=None, delay=0.5):
             request(session, "GET", BY_ORG["imy"].listing, timeout=120).text):
         # the listing links through a /link/<guid>.aspx redirect; requests
         # follows it, and the resolved url is the page a reader is sent to
-        response = request(session, "GET", item["url"], timeout=120)
+        bf = basefile("imy", item["nummer"])
+        try:
+            response = request(session, "GET", item["url"], timeout=120)
+        except requests.HTTPError as exc:
+            # IMY took down the page of 2021:1 in December 2026 but still lists
+            # it. A statement we hold stays as it is; one we lack is an error.
+            if not (is_not_found(exc) and compress.exists(pdf_path(root, bf))):
+                raise
+            print("imy %s: the listing links a page that is gone; "
+                  "the stored copy stays" % item["nummer"])
+            continue
         time.sleep(delay)
-        records.append({"basefile": basefile("imy", item["nummer"]), "org": "imy",
+        records.append({"basefile": bf, "org": "imy",
                         "nummer": item["nummer"], "titel": item["titel"],
                         "source_url": str(response.url),
                         **imy_parse_page(response.text, str(response.url))})

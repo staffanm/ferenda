@@ -11,6 +11,7 @@ import functools
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -124,6 +125,33 @@ def test_imy_listing():
     assert [i["nummer"] for i in items] == ["2024:1", "2022:3"]
     assert items[0]["titel"] == "Klagomål mot söktjänster med utgivningsbevis"
     assert items[0]["url"].startswith("https://www.imy.se/link/")
+
+
+def test_imy_keeps_a_held_statement_whose_page_is_gone(tmp_path, monkeypatch):
+    # IMYRS 2021:1, December 2026: listed, but the link answers 404
+    listing = SimpleNamespace(text=fixture("imy-listing.html"))
+    entries = rs_download.imy_parse_listing(listing.text)
+    dead = entries[1]["url"]
+
+    def fake_request(_session, _method, url, **_kwargs):
+        if url == dead:
+            raise requests.HTTPError(response=SimpleNamespace(status_code=404))
+        if url.endswith(".pdf"):
+            return SimpleNamespace(content=b"%PDF-1.7")
+        if url == entries[0]["url"]:
+            return SimpleNamespace(text=fixture("imy-page.html"), url=url)
+        return listing
+
+    monkeypatch.setattr(rs_download, "request", fake_request)
+    monkeypatch.setattr(rs_download, "open_session", lambda _transport: None)
+    # not held: the dead link is an error
+    with pytest.raises(requests.HTTPError):
+        rs_download.imy_sync(tmp_path, delay=0)
+    held = harvest.pdf_path(tmp_path, "imy/2022:3")
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_bytes(b"%PDF-held")
+    assert rs_download.imy_sync(tmp_path, delay=0) == (1, 1)
+    assert held.read_bytes() == b"%PDF-held"
 
 
 def test_imy_page_summary_stops_at_the_series_boilerplate():
