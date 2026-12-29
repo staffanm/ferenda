@@ -28,6 +28,7 @@ Two layers over the shared font-aware extraction (``lib.pdftext``):
 
 import calendar
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from bs4 import BeautifulSoup, NavigableString
@@ -550,6 +551,17 @@ RE_PREAMBLE_END = re.compile(r"föreskriver|\bkungör\b|beslutar|meddelar", re.I
 # the masthead's closing clause when nothing else marks the body: "beslutat den
 # 31 augusti 2017." / "beslutade den 15 juni 2026."
 RE_BESLUTAD_LINE = re.compile(r"\s*besluta(?:de?|t)\s+den\s+\d", re.I)
+# the publication stamp as the reflow leaves it beside the decision date, whole
+# or as the tail of a date the column break cut: "Utkom från trycket den 16
+# januari 2003", "2003.", "september 2001" (KAMFS 2002:2, 2003:2, 2001:2)
+RE_STAMP = re.compile(
+    r"(?:[\s.;,]|Utkom\s+från\s+trycket\b|(?:den\s+\d{1,2}\s+)?(?:(?:%s)\s+)?\d{4}\b)*"
+    % "|".join(MONTHS), re.I)
+# a masthead's last date with the operative sentence right after it: "utfärdad
+# den 30 augusti 2018. Regeringen …" (SKOLFS 2018:225), "1996-06-19 Regeringen …"
+RE_DATE_THEN_SENTENCE = re.compile(
+    r"(?:\bden\s+\d{1,2}\s+(?:(?i:%s))\s+\d{4}|\b\d{4}-\d\d-\d\d)[.;]?\s+(?=[A-ZÅÄÖ])"
+    % "|".join(MONTHS))
 
 
 def _dedupe_bemyndigande(uris):
@@ -738,6 +750,51 @@ def _group_allmanna_rad(blocks):
             for b in out]
 
 
+def _decides_in_prose(text):
+    """Whether the sentence that states the decision date goes on past it:
+    "Riksåklagaren beslutade den 22 februari 2010 om ändring i …" (ÅFS 2010:1),
+    against the masthead's own "beslutade den 28 juni 2013."."""
+    decision = RE_BESLUTAD.search(text)
+    return bool(decision and re.match(r"\s+[a-zåäö]", text[decision.end():]))
+
+
+def _split_masthead(blocks):
+    """`blocks` with the paragraph that holds both the masthead's end and the
+    whole notice cut in two, for a notice with no kapitel or paragraf. The
+    reflow joins the two when the page sets no space between them, and dropping
+    the masthead then dropped the notice.
+
+    Either the operative sentence follows a date and nothing follows it:
+    "… om skolindex för år 1997 1996-06-19 Regeringen föreskriver att …"
+    (SKOLFS 1996:14). Or no preamble verb marks it, and it follows the decision
+    date: "beslutat den 11 april 2017 Statistiska centralbyrån ger till känna
+    att …" (SCBFS 2017:7), with the publication stamp's column in between in
+    "beslutade den 27 november 2002. Utkom från trycket den 16 januari 2003 Med
+    stöd av …" (KAMFS 2002:2)."""
+    if any(b.kind in ("kapitel", "paragraf") for b in blocks):
+        return blocks
+    for i, b in enumerate(blocks):
+        if verb := RE_PREAMBLE_END.search(b.text):
+            dates = list(RE_DATE_THEN_SENTENCE.finditer(b.text, 0, verb.start()))
+            if i + 1 < len(blocks) or not dates:
+                return blocks
+            at = dates[-1].end()
+            break
+    else:
+        i = next((i for i, b in enumerate(blocks) if RE_BESLUTAD_LINE.search(b.text)), None)
+        if i is None or not (decision := RE_BESLUTAD.search(blocks[i].text)):
+            return blocks
+        text = blocks[i].text
+        stamp = RE_STAMP.match(text, 0 if _decides_in_prose(text) else decision.end())
+        assert stamp, "RE_STAMP matches the empty string, so it always matches"
+        at = stamp.end()
+    text = blocks[i].text
+    if not text[:at].strip() or not RE_HAS_LETTER.search(text[at:]):
+        return blocks
+    return [*blocks[:i], replace(blocks[i], text=text[:at].strip()),
+            replace(blocks[i], text=text[at:].strip()), *blocks[i + 1:]]
+
+
 def _body_start(blocks):
     """Where the operative body begins, as ``(index, separated)``: the index
     past the masthead and the ingress (författningssamling name, utgivare,
@@ -768,19 +825,27 @@ def _body_start(blocks):
             return i, True
     for i, b in enumerate(blocks):
         if RE_PREAMBLE_END.search(b.text):
-            return i + 1, True
+            # with nothing after it, the sentence is the whole body: "Regeringen
+            # föreskriver att … ska upphöra att gälla." (SKOLFS 2018:225)
+            return (i if i + 1 == len(blocks) else i + 1), True
     for i, b in enumerate(blocks):
         if RE_BESLUTAD_LINE.search(b.text):
-            # A date-only masthead line ends here. A notice instead states
-            # what was decided after the date (ÅFS 2010:1), sometimes in the
-            # only paragraph the page prints. Keep that substantive sentence.
-            decision = RE_BESLUTAD.search(b.text)
-            tail = b.text[decision.end():].strip(" .;") if decision else ""
-            # The publication-date column can follow the decision date in
-            # the same block. That second date is still masthead furniture.
-            return (i if RE_HAS_LETTER.search(tail) and not RE_DATE.fullmatch(tail)
-                    else i + 1), True
+            # A masthead line ends here. A notice instead goes on to state what
+            # was decided (ÅFS 2010:1), and that sentence is the body.
+            return (i if _decides_in_prose(b.text) else i + 1), True
     return 0, False
+
+
+def _masthead_blocks(blocks, start):
+    """The blocks metadata reads as the masthead: those before the body, and the
+    body's opening sentence too where that is the one that closes the masthead
+    ("Regeringen föreskriver att …", SKOLFS 1996:14). The title is printed up to
+    that verb, and is found by it."""
+    opening = blocks[start:start + 1]
+    if opening and opening[0].kind == "stycke" and (
+            RE_PREAMBLE_END.search(opening[0].text) or RE_BESLUTAD_LINE.search(opening[0].text)):
+        return blocks[:start + 1]
+    return blocks[:start]
 
 
 # the masthead lines that are the *samling's* furniture rather than this
@@ -826,7 +891,8 @@ def _ingress_start(blocks, body_start):
     # Its preceding title can contain an interleaved publication-date column,
     # so walking back from it would take that title for an ingress.
     if body_start < len(blocks) and blocks[body_start].kind not in ("kapitel", "paragraf") \
-            and RE_BESLUTAD_LINE.search(blocks[body_start].text):
+            and RE_BESLUTAD_LINE.search(blocks[body_start].text) \
+            and _decides_in_prose(blocks[body_start].text):
         return body_start
     for i in range(body_start - 1, -1, -1):
         if RE_MASTHEAD_LINE.search(blocks[i].text) or blocks[i].kind == "rubrik" \
@@ -858,7 +924,7 @@ def parse_body(pages, identifier):
             for block in classify(page_paragraphs(th_or_lines, identifier, pageno),
                                   pageno):
                 blocks += _split_bullets(block)
-    blocks = _group_allmanna_rad(tabell.merge_continued(blocks))
+    blocks = _split_masthead(_group_allmanna_rad(tabell.merge_continued(blocks)))
     _rank_rubriker(blocks, _body_start(blocks)[0])
     return blocks, notes
 
@@ -1946,7 +2012,7 @@ def parse_pdf(path, identifier, parser, patch_key=None, harvest_title=None, fs=N
     blocks, notes = parse_body(_pages(path, patch_key, identifier=identifier, fs=fs), identifier)
     _repair_ocr(blocks)
     start, separated = _body_start(blocks)
-    m_blocks = blocks[:start] if separated else blocks
+    m_blocks = _masthead_blocks(blocks, start) if separated else blocks
     # when a document has cover pages before the official masthead:
     draft_pages = {b.page for b in m_blocks if re.search(r"\b\d{4}:X{1,2}\b|\bX{4,}:", b.text, re.I)}
     m_page = next((b.page for b in m_blocks if b.page not in draft_pages and RE_MASTHEAD_LINE.search(b.text)), 1)
