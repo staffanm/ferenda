@@ -24,6 +24,9 @@ PRIOR_CITATION = (
      "vid utgången av november 2022.", "2022-11-30"),
     ("Finansinspektionens föreskrifter (FFFS 2007:16) om värdepappersrörelse "
      "upphör att gälla vid utgången av 2023.", "2023-12-31"),
+    # DVFS 1998:18, VVFS 2000:127
+    ("Finansinspektionens föreskrifter (FFFS 2007:16) om värdepappersrörelse "
+     "skall upphöra att gälla vid utgången av oktober månad 2010.", "2010-10-31"),
     ("Finansinspektionens föreskrifter (FFFS 2007:16) om värdepappersrörelse "
      "ska upphöra att gälla.", None),
 ])
@@ -66,3 +69,30 @@ def test_fffs_2017_2_dates_the_repeal_from_its_closing_clause():
     assert body
     assert metadata["ikrafttradandedatum"] == "2018-01-03"
     assert metadata["upphaver"] == [["https://lagen.nu/fffs/2007:16", "2018-01-03"]]
+
+
+@pytest.mark.parametrize("masthead", [
+    # SJVFS 1997:29: no full stop separates the masthead from the clause
+    "Utkom från trycket\nden 14 mars 1997\nFöreskrifter om upphävande\n"
+    "beslutade den 13 mars 1997\n",
+    # PMFS 2016:4: the publication date stands past the decision date
+    "Utkom från trycket beslutade den 13 mars 1997. den 14 mars 1997 ",
+])
+def test_an_undated_repeal_does_not_take_a_masthead_date(masthead):
+    metadata = fp.extract_metadata(
+        masthead + "Statens jordbruksverk föreskriver, med stöd av 7 § förordningen "
+        "(1990:1092) om stöd till vissa skuldsatta jordbrukare, att verkets "
+        "föreskrifter (SJVFS 1991:88) om stöd till vissa skuldsatta jordbrukare "
+        "skall upphöra att gälla.\nDenna författning träder i kraft den 31 mars 1997.",
+        "", sfs_parser("foreskrift", fp.PARSE_TYPES), fs="sjvfs")
+    assert metadata["upphaver"] == [["https://lagen.nu/sjvfs/1991:88", "1997-03-31"]]
+
+
+def test_a_masthead_date_inside_the_entry_into_force_sentence_does_not_cut_it():
+    # SCB-FS 2021:39 prints its masthead in the middle of the closing clause
+    metadata = fp.extract_metadata(
+        "Denna författning träder i kraft den 1 februari 2022, då Statistiska "
+        "centralbyråns författningssamling beslutade den 5 mars 2019. föreskrifter "
+        "(SCB-FS 2019:2) om skyldighet att lämna uppgifter upphör att gälla.",
+        "", sfs_parser("foreskrift", fp.PARSE_TYPES), fs="scbfs")
+    assert [day for _uri, day in metadata["upphaver"]] == ["2022-02-01"]

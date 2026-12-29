@@ -954,8 +954,14 @@ REPEAL_DATE_WINDOW = 200
 # or of the year when none is.
 RE_REPEAL_DEN = re.compile(r"\bden\s+(\d{1,2})\s+(%s)\s+(\d{4})" % "|".join(MONTHS),
                            re.IGNORECASE)
-RE_REPEAL_UTGANG = re.compile(r"\bvid\s+utgången\s+av\s+(?:(%s)\s+)?(\d{4})" % "|".join(MONTHS),
+RE_REPEAL_UTGANG = re.compile(r"\bvid\s+utgången\s+av\s+(?:(%s)\s+(?:månad\s+)?)?(\d{4})" % "|".join(MONTHS),
                               re.IGNORECASE)
+
+
+# the masthead's decision date, with the publication date the second column can
+# put beside it: "beslutade den 28 juni 2016. den 12 juli 2016" (PMFS 2016:4)
+RE_DECIDED = re.compile(r"besluta[det]\w*\s+den\s+\d{1,2}\s+\w+\s+\d{4}"
+                        r"(?:[\s.]*den\s+\d{1,2}\s+\w+\s+\d{4})?", re.I)
 
 
 def repeal_date(around):
@@ -976,6 +982,21 @@ def repeal_date(around):
     month = MONTHS[(m.group(1) or "december").lower()]
     year = int(m.group(2))
     return "%04d-%02d-%02d" % (year, month, calendar.monthrange(year, month)[1])
+
+
+def _repeal_sentence(before):
+    """The part of `before` -- up to 2,500 characters read backwards from a
+    repeal verb -- that can date the repeal: its last sentence. An earlier date
+    belongs to something else, such as the EU regulation of "den 15 maj 2014"
+    cited in FFFS 2017:2.
+
+    A masthead ends in no full stop, so its dates stand in the same sentence:
+    "beslutade den 14 september 1994 Statens jordbruksverk föreskriver … att …
+    skall upphöra att gälla" (SJVFS 1994:155, in force the 19th). The text is
+    cut past them, unless the sentence states an entry into force, which is the
+    date looked for (SCB-FS 2021:39 prints its masthead inside that one)."""
+    sentence = RE_SENTENCE_START.split(before)[-1]
+    return sentence if RE_IKRAFT.search(sentence) else RE_DECIDED.split(sentence)[-1]
 
 
 def _reprinted(sentence, own):
@@ -1113,14 +1134,11 @@ def extract_metadata(text, declaration, parser, fs=None, repaired=None, identifi
                 # den 1 juli 2006 då Kammarkollegiets föreskrifter (KAMFS
                 # 1998:1) … upphävs", KAMFS 2006:1). Read the object alone, the
                 # guard saw no date in that form and could never fire for it.
-                sentence = RE_SENTENCE_START.split(text[:m.end()])[-1]
-                if _reprinted(sentence, meta["ikrafttradandedatum"]):
+                if _reprinted(RE_SENTENCE_START.split(text[:m.end()])[-1],
+                              meta["ikrafttradandedatum"]):
                     continue
                 clauses.append((_repeal_object(m.group(1), tail=True),
-                                # The backward match may span 2,500 chars.
-                                # Only this sentence dates the repeal: older
-                                # dates can belong to a preceding EU citation.
-                                sentence + " "
+                                _repeal_sentence(m.group(1)) + " "
                                 + text[m.end():m.end() + REPEAL_DATE_WINDOW]))
         # and the enumerated list forms, whose object is the list itself. The
         # date is read from the whole match: a list announces one date for
