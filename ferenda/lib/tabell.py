@@ -22,6 +22,7 @@ dot-leader lines and page-margin markers are excluded, so a false table over
 running text costs more evidence than a page ever offers.
 """
 
+import itertools
 import re
 
 from .pdftext import dehyphenate, join_runs
@@ -277,7 +278,11 @@ def _italic_term_columns(line):
     if (not 0 < split <= TERM_RUNS or split == len(runs)
             or any(r.italic for r in runs[split:])
             or len(join_runs(runs[:split])[0].strip()) > TERM_MAX
-            or runs[split].left - runs[split - 1].right < (line.size or COL_TOL)):
+            or runs[split].left - runs[split - 1].right < (line.size or COL_TOL)
+            # a gutter inside the rest is a third column: a data table whose
+            # row labels are italic, not a list of definitions
+            or any(b.left - a.right > CELL_GAP
+                   for a, b in itertools.pairwise(runs[split:]))):
         return None
     return runs[0].left, runs[split].left
 

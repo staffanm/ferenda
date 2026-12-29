@@ -71,3 +71,13 @@ def test_inline_emphasis_with_word_spacing_is_not_a_table():
 def test_one_italic_definition_is_not_enough_to_establish_columns():
     assert [kind for kind, _value, _rows in tabell.split_two_column(
         [_row(100)])] == ["lines"]
+
+
+def test_a_data_table_with_italic_row_labels_is_not_two_columns():
+    # "Ungdjur | 400 | 1,90 | 2,60": the rest of the line holds columns of its own
+    def row(top):
+        cells = [Run(85, 150, "Ungdjur", False, True, 14),
+                 *(Run(left, left + 30, "1,90", False, False, 14) for left in (200, 300, 400))]
+        return Line("Ungdjur 1,90 1,90 1,90", top, False, False, False, 14, cells)
+    assert [kind for kind, _value, _rows in tabell.split_two_column(
+        [row(100), row(150), row(200)])] == ["lines"]
