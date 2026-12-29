@@ -1145,16 +1145,22 @@ def _capped_list(lines, cap=None, word="fler"):
     return _RAIL.capped_list([Markup(line) for line in lines], cap, word)
 
 
-def document_inbound(site, uri, exclude_from=()):
+def document_inbound(site, uri, exclude_from=(), paragraphs=False):
     """Document-level inbound: who cites the law/case/förarbete as a whole
     (the bare uri). Surfaces the citations no paragraph annotation shows.
     `exclude_from` omits citers listed elsewhere (a statute's own förarbeten,
-    which get their own preparatory-works section above).
+    which get their own preparatory-works section above). `paragraphs` also
+    lists who cites a paragraph of it, for a court decision: its paragraphs
+    have no rail panel, or not all of them do, so a citer of
+    "NJA 2018 s. 394 p. 9" would show nowhere.
 
     Rail sections, not a panel in the reading column: this is context on the
     document, exactly like a paragraf's citations are context on the paragraf,
     and a full-width box of a few hundred citations sat between the reader and
     the statute's first § (S5)."""
+    if paragraphs:
+        return _inbound_groups(
+            site, [uri, *catalog.cited_fragments(site.con, uri)], exclude_from)
     return _inbound_groups(site, [uri], exclude_from, whole_document=True)
 
 
@@ -1343,7 +1349,7 @@ class Rail:
         for anchor in anchors:
             self.host_of[anchor] = host
 
-    def document_sections(self, exclude_from=(), inbound=True):
+    def document_sections(self, exclude_from=(), inbound=True, paragraphs=False):
         """The document-level context as a section list: the act's curated
         external links (Externa länkar), any commentary on the document as a
         whole, and who cites the document as such. Split out from
@@ -1361,10 +1367,11 @@ class Rail:
             + self._remiss(self.site.remiss_overall.get(self.doc_uri),
                            "Betänkandet"))
         if inbound:
-            sections += document_inbound(self.site, self.doc_uri, exclude_from)
+            sections += document_inbound(self.site, self.doc_uri, exclude_from,
+                                         paragraphs)
         return sections
 
-    def add_document(self, exclude_from=(), inbound=True):
+    def add_document(self, exclude_from=(), inbound=True, paragraphs=False):
         """The document-level rail panel (key ''), shown when no single paragraph
         is in focus (at the top of the document) -- `document_sections` put in
         the margin (S5 -- context on the document, exactly as a paragraf's
@@ -1372,8 +1379,8 @@ class Rail:
         page shows in another role (a statute's own preparatory works);
         `inbound=False` suppresses the citation sections on a page that is not
         the citable document -- a historical consolidation, since citations
-        always target the current one."""
-        sections = self.document_sections(exclude_from, inbound)
+        always target the current one. `paragraphs`: see `document_inbound`."""
+        sections = self.document_sections(exclude_from, inbound, paragraphs)
         # kept for a page that renders this content itself: `document_sections`
         # runs a catalog query and builds every citer line, and a concept page
         # with no description needs the same list in its body. Recomputing it
@@ -2049,7 +2056,7 @@ def page_marker(doc_uri, pg):
         pg, "/api/v1/facsimile?uri=%s&sid=%d" % (quote(doc_uri, safe=""), pg))
 
 
-def document_body(art, site, key="structure"):
+def document_body(art, site, key="structure", paragraphs=False):
     """A document's body walked once into `(structure, toc, rail)`: the rendered
     HTML, the headings collected while rendering it, and the rail the walk filled
     (closed with its document-level sections). The three come back together
@@ -2075,7 +2082,7 @@ def document_body(art, site, key="structure"):
             out.append(page_marker(art["uri"], page))
         out.append(render_node(node, site, art["uri"], toc, rail))
     structure = Markup("".join(out))
-    rail.add_document()
+    rail.add_document(paragraphs=paragraphs)
     return structure, toc, rail
 
 

@@ -15,7 +15,7 @@ import sqlite3
 
 import pytest
 
-from ferenda.lib import catalog, catalog_rows, hierarki
+from ferenda.lib import catalog, catalog_rows, hierarki, page
 
 
 def _plan_of_last_query(con, call):
@@ -823,3 +823,26 @@ def test_upphaver_targets_include_amendments_of_a_repealed_base(tmp_path):
                     (U + "sjvfs/1997:29", pred, U + "sjvfs/1991:88", U + "sjvfs/1991:88"))
     assert U + "sjvfs/1991:88" in catalog.upphaver_targets(con)
     assert U + "sjvfs/1997:29" not in catalog.upphaver_targets(con)
+
+
+def test_a_case_page_lists_who_cites_one_of_its_paragraphs(tmp_path):
+    # "NJA 2018 s. 394 p. 9" links to #P9, and a case page has no side panel
+    # for a paragraph: without `paragraphs` that citer showed nowhere (#112)
+    con = catalog.connect(tmp_path / "catalog.sqlite")
+    case = "https://lagen.nu/dom/nja/2018s394"
+    for name, targets in (("a", [case]), ("b", [case + "#P9", case + "#P10"])):
+        uri = "https://lagen.nu/dom/nja/" + name
+        con.execute("INSERT INTO documents (uri, source, kind, label, path) "
+                    "VALUES (?, 'dv', 'HDO', ?, '')", (uri, "Citing " + name))
+        for to_uri in targets:
+            con.execute("INSERT INTO links (from_uri, predicate, to_uri, to_root) "
+                        "VALUES (?, 'dcterms:references', ?, ?)", (uri, to_uri, case))
+    con.commit()
+    assert catalog.cited_fragments(con, case) == [case + "#P10", case + "#P9"]
+    site = page.Site.from_catalog(con)
+    [section] = page.document_inbound(site, case, paragraphs=True)
+    assert section.count == 2
+    assert section.html.count("Citing b") == 1
+    [bare] = page.document_inbound(site, case)
+    assert bare.count == 1
+    con.close()

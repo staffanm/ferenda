@@ -173,7 +173,7 @@ def render(art, site):
                                 toc, rail, ruling=_dv_ruling_word(art),
                                 state={"page": None,
                                        "facsimile": "facsimile_pdf" in art}))
-    rail.add_document()
+    rail.add_document(paragraphs=True)
     return ENV.get_template("dv.html").render(page_context(
         title, "Rättsfall", doc_meta(meta, art.get("source_url")),
         doc_uri=art["uri"], short_id=lb.short_id,

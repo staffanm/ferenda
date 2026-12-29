@@ -50,7 +50,7 @@ def render(art, site):
         ("Artiklar", ", ".join(md.get("articles", [])) or None),
         ("Sammanfattning", _summary_link(art.get("summary"))),
     ]
-    structure, toc, rail = document_body(art, site)
+    structure, toc, rail = document_body(art, site, paragraphs=True)
     return ENV.get_template("hudoc.html").render(page_context(
         lb.short_title or art.get("itemid"), "Europadomstolen",
         doc_meta(meta, art.get("source_url")), doc_uri=art["uri"], short_id=lb.short_id,

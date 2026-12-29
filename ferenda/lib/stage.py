@@ -33,7 +33,8 @@ POLITENESS = 0.3   # seconds between per-document network fetches
 #
 # The *derived* snapshots the same scan reads are deliberately NOT recipe
 # inputs: emdref's ECHR case registry (datasets.EMD_CASES, `hudoc casenames`),
-# the JO ämbetsberättelse page table (datasets.JO_ARSBERATTELSE, `avg
+# Högsta domstolen's popular case names (datasets.NAMEDCASES, `dv
+# namedcases`), the JO ämbetsberättelse page table (datasets.JO_ARSBERATTELSE, `avg
 # arsberattelse`) and the case-number index (datasets.CASENUMBERS, rewritten by
 # every full-source dv or kkvdomar parse). Each grows with its corpus, and hashing it
 # would reparse eleven (or six) sources in full every time a harvest adds a

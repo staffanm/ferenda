@@ -170,8 +170,8 @@ def test_emdrattsfall_swedish_surface():
     refs = parser.parse_text(
         "i sin dom den 28 oktober 1998, Osman mot Förenade kungariket, p. 115")
     assert [(r.text, r.uri) for r in refs] == [
-        ("Osman mot Förenade kungariket",
-         "https://lagen.nu/dom/echr/001-58257")]
+        ("Osman mot Förenade kungariket, p. 115",
+         "https://lagen.nu/dom/echr/001-58257#P115")]
     refs = parser.parse_text("avgörandet, ansökan nr 23452/94, i samma mål")
     assert [r.uri for r in refs] == ["https://lagen.nu/dom/echr/001-58257"]
     # ordinary prose around "mot", and a riksmöte after "nr", stay plain
@@ -180,6 +180,53 @@ def test_emdrattsfall_swedish_surface():
     # chamber + Grand Chamber (or merits + just-satisfaction) with no date
     # printed: refuse to guess
     assert parser.parse_text("se Von Hannover mot Tyskland, p. 57") == []
+
+
+def _case_refs(text):
+    refs = LagrumParser({}, basefile="x", parse_types=[EMDRATTSFALL, RATTSFALL]
+                        ).parse_text(text)
+    for r in refs:
+        assert text[r.start:r.end] == r.text
+    return [(r.text, r.uri.removeprefix("https://lagen.nu/dom/")) for r in refs]
+
+
+def test_case_citation_carries_its_name_and_paragraphs():
+    # GitHub #111, #112. The name, the referat and the paragraph are one link
+    assert _case_refs('(Se "Smitningen" NJA 2018 s. 394 p. 9.)') == [
+        ('"Smitningen" NJA 2018 s. 394 p. 9', "nja/2018s394#P9")]
+    assert _case_refs("NJA 2018 s. 394 (”Smitningen”), p. 9 och 10") == [
+        ("NJA 2018 s. 394 (”Smitningen”), p. 9", "nja/2018s394#P9"),
+        ("10", "nja/2018s394#P10")]
+    assert _case_refs("jfr ”Brevinkastet” p. 37 och HFD 2013 ref. 66 punkt 3") == [
+        ("”Brevinkastet” p. 37", "nja/2018s574#P37"),
+        ("HFD 2013 ref. 66 punkt 3", "hfd/2013:66#P3")]
+    # the name of another case is not this citation's
+    assert _case_refs('"Smitningen" NJA 2013 s. 502') == [("NJA 2013 s. 502", "nja/2013s502")]
+    # a name with neither referat nor paragraph can be an ordinary word
+    assert _case_refs("boken ”Mein Kampf” och ”Brevinkastet”") == []
+    # a statute reference after the paragraph is not a paragraph
+    assert _case_refs("NJA 2018 s. 394 p. 9 och 22 kap. 1 § brottsbalken") == [
+        ("NJA 2018 s. 394 p. 9", "nja/2018s394#P9")]
+
+
+def test_emdrattsfall_english_title_number_and_paragraph():
+    # GitHub #112, from NJA 2021 s. 286
+    assert _case_refs("Allan v. the United Kingdom, no. 48539/99, § 44, ECHR 2002-IX") == [
+        ("Allan v. the United Kingdom, no. 48539/99, § 44", "echr/001-60713#P44")]
+    # joined applications are one judgment
+    assert _case_refs("O’Halloran and Francis v. the United Kingdom [GC], "
+                      "nos. 15809/02 and 25624/02, § 55, ECHR 2007-III") == [
+        ("O’Halloran and Francis v. the United Kingdom [GC], "
+         "nos. 15809/02 and 25624/02, § 55", "echr/001-81359#P55")]
+    # past the date; the number decides where the name alone fits another case
+    assert _case_refs("Tsonev mot Bulgarien, no. 2376/03, den 14 januari 2010, § 51") == [
+        ("Tsonev mot Bulgarien, no. 2376/03, den 14 januari 2010, § 51", "echr/001-96671#P51")]
+    # the day of a date is not a paragraph
+    assert _case_refs("X v. Sweden, no. 38292/15, § 26, 22 March 2016") == [
+        ("X v. Sweden, no. 38292/15, § 26", "echr/001-162493#P26")]
+    # a section sign after a number is Swedish law
+    assert _case_refs("Allan v. the United Kingdom, no. 48539/99, och 5 § 44 st") == [
+        ("Allan v. the United Kingdom, no. 48539/99", "echr/001-60713")]
 
 
 def test_malnummer_resolves_a_decision_cited_before_its_referat():

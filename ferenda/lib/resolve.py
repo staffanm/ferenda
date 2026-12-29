@@ -314,11 +314,19 @@ def _named_cases():
     return datasets.load_namedcases()
 
 
+_RE_NAMED_CASE = re.compile(
+    r"[”“\"»]?(?P<name>.+?)[”“\"»]?(?:,?\s+(?:p\.|punkt(?:en)?)\s?(?P<point>\d+))?", re.S)
+
+
 def resolve_dv(q):
     """The published case URI for a known HD nickname ("Instagrambilden"), else
     None. Exact (case-insensitive) match only -- nicknames are distinctive, and
-    a loose match would mis-pin an unrelated case."""
-    return _named_cases().get(q.strip().lower())
+    a loose match would mis-pin an unrelated case. The name may stand in quotes
+    and carry a paragraph, as a court writes it: ”Brevinkastet” p. 37."""
+    if not (m := _RE_NAMED_CASE.fullmatch(q.strip())):
+        return None
+    uri = _named_cases().get(m["name"].lower())
+    return uri and uri + ("#P" + m["point"] if m["point"] else "")
 
 
 # --------------------------------------------------------------------------
@@ -489,7 +497,10 @@ def _resolve_general(q):
     # scanning parser reinterpret a rejected range or decimal as its prefix.
     if any(re.match(re.escape(series["citation"]) + r"\s+[0-9]{4}\s*s\b", q, re.I)
            for series in _series() if "citation" in series):
-        return []
+        # a page with a paragraph after it ("NJA 2018 s. 394 p. 9") is read
+        # only when the reference is the whole query
+        return [ref.uri for ref in citation_parser().parse_text(q, context={})
+                if "#" in ref.uri and (ref.start, ref.end) == (0, len(q))]
     if uri := courtids.resolve(q):
         return [uri]
     if q.startswith("https://lagen.nu/") and citation_source(q):

@@ -126,8 +126,7 @@ def test_options_default_to_every_citation(con):
     assert _uris(extract(con, _TEXT)) == [
         ["GDPR", ["celex/32016R0679"]], ["Artikel 17 i dataskyddsförordningen", ["celex/32016R0679#17"]],
         ["Strukturen", ["dom/nja/2024s445"]], ["brottsbalken", ["1962:700"]],
-        ["NJA 2013 s. 502", ["dom/nja/2013s502"]], ["Strukturen", ["dom/nja/2024s445"]],
-        ["NJA 2024 s. 445", ["dom/nja/2024s445"]], ["fl", ["2017:900"]], ["mål C-434/16", ["celex/62016CJ0434"]]]
+        ["NJA 2013 s. 502", ["dom/nja/2013s502"]], ["”Strukturen” NJA 2024 s. 445", ["dom/nja/2024s445"]], ["fl", ["2017:900"]], ["mål C-434/16", ["celex/62016CJ0434"]]]
 
 
 def test_whole_documents_and_case_names_leave_out_bare_mentions(con):
@@ -138,7 +137,7 @@ def test_whole_documents_and_case_names_leave_out_bare_mentions(con):
                                     case_names="with_identifier")
     assert _uris(found) == [
         ["Artikel 17 i dataskyddsförordningen", ["celex/32016R0679#17"]],
-        ["NJA 2013 s. 502", ["dom/nja/2013s502"]], ["NJA 2024 s. 445", ["dom/nja/2024s445"]],
+        ["NJA 2013 s. 502", ["dom/nja/2013s502"]], ["”Strukturen” NJA 2024 s. 445", ["dom/nja/2024s445"]],
         ["mål C-434/16", ["celex/62016CJ0434"]]]
 
 

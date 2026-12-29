@@ -2056,6 +2056,13 @@ def inbound_collapsed(con, uris, exclude_from=(), whole_document=False):
     return con.execute(sql, params).fetchall()
 
 
+def cited_fragments(con, uri):
+    """Every ``uri#fragment`` some document cites, in order."""
+    return [to_uri for (to_uri,) in con.execute(
+        "SELECT DISTINCT to_uri FROM links WHERE to_uri > ? || '#' "
+        "AND to_uri < ? || '$' ORDER BY to_uri", (uri, uri))]
+
+
 def bemyndigande_inbound(con, uri):
     """The föreskrifter issued (meddelade) under a statute paragraf -- the inbound
     side of the bemyndigande edge: (foreskrift_uri, label, title), one per

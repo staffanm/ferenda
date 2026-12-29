@@ -34,7 +34,7 @@ M mening, L ändringsförfattning.
 import functools
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -46,7 +46,7 @@ from . import datasets, emdref, malnummer
 from .coe_ids import article_fragment as coe_article_fragment
 from .sfs_anchor import paragraf_anchor
 from .treaty_ids import article_fragment as treaty_article_fragment
-from .util import fold_swedish, number_slug, own_number_slug
+from .util import fold_swedish, normalize_space, number_slug, own_number_slug
 
 # --- parse-type configuration ---------------------------------------
 #
@@ -1264,6 +1264,61 @@ RE_ECJ_POINTS = re.compile(
 
 RE_NUMBER = re.compile(r"\d+")
 
+# The numbered paragraphs of a Swedish or Strasbourg decision, cited directly
+# after it: " p. 16 och 18", ", punkterna 8-10", " (p. 12". A list number that
+# opens a statute reference of its own ("p. 9 och 22 kap. 1 §") is not one, nor
+# is the day of a date ("§ 26, 22 March 2016").
+_CASE_POINT = (r"\d{1,3}(?!\d|:|/|\s?[a-z]?\s?(?:kap\b|§)"
+               r"|\s[A-Za-z]{3,9}\.?\s\d{4}\b)")
+CASE_POINTS = (r"(?P<points>" + _CASE_POINT + r"(?:\s?[-–]\s?" + _CASE_POINT + r")?"
+               r"(?:(?:,\s?|,?\s(?:och|samt|and)\s)(?:pp?\.\s?|§§?\s?)?"
+               + _CASE_POINT + r"(?:\s?[-–]\s?" + _CASE_POINT + r")?)*)")
+RE_CASE_POINTS = re.compile(
+    r",?\s?\(?(?:pp?\.|punkt(?:en|erna)?)\s?" + CASE_POINTS)
+# a case's popular name in quotes (”Brevinkastet”)
+RE_QUOTED_NAME = re.compile(r"(?P<gap>[\s,(]{0,3})[”“\"»](?P<name>[^”“\"»\n]{3,80})[”“\"»]")
+RE_CASE_AFTER_NAME = re.compile(r"[\s,(]{0,3}(?=NJA\b)")
+
+
+def point_spans(uri, start, points):
+    """The links for the paragraphs `points` (a match with a ``points`` group)
+    of the decision `uri`, cited from `start`: the first takes the citation
+    with it, the later ones link their own number."""
+    return [(start if i == 0 else n.start(), n.end(), "%s#P%d" % (uri, int(n.group(0))))
+            for i, n in enumerate(RE_NUMBER.finditer(
+                points.string, points.start("points"), points.end("points")))]
+
+
+def link_named_cases(refs, text, orig, predicate):
+    """`refs` with the popular names Högsta domstolen has given its precedents.
+
+    A quoted name directly before its own case is part of that citation:
+    '"Smitningen" NJA 2018 s. 394 p. 9' is one link. A quoted name followed by a
+    paragraph (”Brevinkastet” p. 37) is a citation of its own. A quoted name with
+    neither stays text: "Mein Kampf" and ”Gårdsstödet” are names on the list and
+    ordinary words too."""
+    names = _named_cases()
+    by_start = {r.start: i for i, r in enumerate(refs)}
+    refs, added = list(refs), []
+    for m in RE_QUOTED_NAME.finditer(text):
+        uri = names.get(normalize_space(m["name"]).lower())
+        if uri is None:
+            continue
+        start = m.end("gap")
+        gap = RE_CASE_AFTER_NAME.match(text, m.end())
+        i = by_start.get(gap.end()) if gap else None
+        if i is not None and refs[i].uri.partition("#")[0] == uri:
+            refs[i] = replace(refs[i], start=start,
+                              text=orig[start:refs[i].end])
+        elif points := RE_CASE_POINTS.match(text, m.end()):
+            added += point_spans(uri, start, points)
+    return merge_refs(refs, spans_as_refs(added, orig, predicate))
+
+
+@functools.cache
+def _named_cases():
+    return datasets.load_namedcases()
+
 
 class NoLink(Exception):
     """The match is consumed but yields no links (unknown named law,
@@ -2036,6 +2091,7 @@ class LagrumParser:
         # TRIGGER_SRC assembly skips it by absence from TYPE_ORDER; the flag
         # turns on the emdref merge in parse_text
         self.emd = EMDRATTSFALL in requested
+        self.popular_names = RATTSFALL in requested
         # MALNUMMER is the other snapshot matcher (see the constant)
         self.case_numbers = MALNUMMER in requested
         # ENGLAGRUM is the English-text matcher (see the constant)
@@ -2134,6 +2190,8 @@ class LagrumParser:
                     mentions = pos
             else:
                 pos = m.start() + 1
+        if self.popular_names:
+            refs = link_named_cases(refs, text, orig, predicate)
         if self.eng:
             # English-text SFS citations (see ENGLAGRUM): the register's
             # "SFS <nummer>" prefix, then the chapter/section pinpoints each
@@ -2921,23 +2979,41 @@ class LagrumParser:
 
     def fmt_nja_referat(self, node, match, out, context):
         a = _find_refids(node)
-        out.append({'_uri': '%sdom/nja/%ss%s'
-                    % (self.base, a['year'], a['sidnr'])})
+        self._emit_case(node, '%sdom/nja/%ss%s'
+                        % (self.base, a['year'], a['sidnr']), out)
 
     def fmt_nja_notis(self, node, match, out, context):
         a = _find_refids(node)
-        out.append({'_uri': '%sdom/nja/%s/not/%s'
-                    % (self.base, a['year'], a['notnr'])})
+        self._emit_case(node, '%sdom/nja/%s/not/%s'
+                        % (self.base, a['year'], a['notnr']), out)
 
     def fmt_court_referat(self, node, match, out, context):
         a = _find_refids(node)
-        out.append({'_uri': self.rattsfall_uri(a['court'], a['year'],
-                                               ':' + a['rf_lopnr'])})
+        self._emit_case(node, self.rattsfall_uri(a['court'], a['year'],
+                                                 ':' + a['rf_lopnr']), out)
 
     def fmt_court_notis(self, node, match, out, context):
         a = _find_refids(node)
-        out.append({'_uri': self.rattsfall_uri(a['court'], a['year'],
-                                               '/not/' + a['notnr'])})
+        self._emit_case(node, self.rattsfall_uri(a['court'], a['year'],
+                                                 '/not/' + a['notnr']), out)
+
+    def _emit_case(self, node, uri, out):
+        """The link to a decision, or one per numbered paragraph cited after it
+        ("NJA 2011 s. 638 p. 16 och 18"), its own popular name between them or
+        not. The paragraphs lie past the parsed node, as `_ecj_points` says."""
+        at = self._scan_base + _node_span(node)[1]
+        name = RE_QUOTED_NAME.match(self._scan_text, at)
+        if name and _named_cases().get(normalize_space(name["name"]).lower()) == uri:
+            at = name.end() + self._scan_text.startswith(')', name.end())
+        points = RE_CASE_POINTS.match(self._scan_text, at)
+        if not points:
+            out.append({'_uri': uri})
+            return
+        self._scan_extend = points.end()
+        start = self._scan_base + _node_span(node)[0]
+        for s, e, target in point_spans(uri, start, points):
+            out.append({'_uri': target,
+                        '_span': (s - self._scan_base, e - self._scan_base)})
 
     def rattsfall_uri(self, court, year, tail):
         # court code -> URI slug (lowercased, å/ä/ö folded): RÅ->ra, MÖD->mod

@@ -314,7 +314,7 @@ def test_document_body_sets_a_page_tab_where_the_page_changes(monkeypatch):
         def __init__(self, *_args):
             pass
 
-        def add_document(self):
+        def add_document(self, paragraphs=False):
             pass
 
     monkeypatch.setattr(page, "Rail", Rail)

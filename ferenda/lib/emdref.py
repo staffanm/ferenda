@@ -36,7 +36,7 @@ ECHR_LOCAL = "dom/echr/"
 APPLICANT_WINDOW = 60
 RESPONDENT_WINDOW = 45
 
-RE_MOT = re.compile(r"\smot\s")
+RE_MOT = re.compile(r"\s(?:mot|v\.?)\s")
 RE_SERIAL_AFTER = re.compile(r"\s*\((?:nr|no\.?)\s*(\d+)\)", re.I)
 # "ansökan nr 23452/94", "ansökningarna nr 3455/05 och 28901/95",
 # "klagomål nr 62332/00" -- the marker word is required: a bare
@@ -45,6 +45,16 @@ RE_APPNO_LIST = re.compile(
     r"\b(?:ansökan|ansökningarna|ansökningar|klagomålen|klagomål)\s+"
     r"nr\.?\s*(\d{3,5}/\d{2}(?:(?:\s*(?:,|och)\s*)\d{3,5}/\d{2})*)")
 RE_APPNO = re.compile(r"\d{3,5}/\d{2}")
+RE_JOINED = re.compile(r"\s*(?:,|och|and)\s*")
+# the English abbreviation needs no marker word: "no. 48539/99", "nos. 15809/02
+# and 25624/02"
+RE_APPNO_ENG = re.compile(
+    r"\bnos?\.?\s?(\d{3,5}/\d{2}(?!\d)(?:(?:\s*(?:,|och|and)\s*)\d{3,5}/\d{2}(?!\d))*)")
+# the application number printed after the case's name: "Allan v. the United
+# Kingdom [GC], no. 48539/99", "Allan mot Förenade kungariket (nr 48539/99)"
+RE_APPNO_AFTER_NAME = re.compile(
+    r"(?:\s?\[GC\])?,?\s?\(?(?:(?:application|ansökan|klagomål|mål)\s)?"
+    r"n[or]s?\.?\s?(\d{3,5}/\d{2})(?!\d)")
 # a Swedish date within the citation's own apparatus, never past a sentence
 # boundary: "…, dom den 28 oktober 1998" after it, or "Europadomstolens dom
 # den 4 mars 2004, M.C. mot Bulgarien" before it
@@ -66,17 +76,19 @@ def fold_party_name(name):
 def _index():
     """The committed snapshot keyed for both matchers: ``by_name[(applicant,
     respondent, serial)]`` and ``by_no[appno]`` -> [(kind, date, itemid)],
-    plus the Swedish respondent vocabulary (Swedish spelling, casefolded ->
-    the snapshot's own respondent keys)."""
+    plus the respondent vocabulary (Swedish and English spelling, casefolded
+    -> the snapshot's own respondent keys)."""
     emd = datasets.load_emd_cases()
     by_name = {}
     for key, entries in emd["cases"].items():
         applicant, respondent, serial = key.split("|")
         by_name[(applicant, respondent, serial)] = entries
-    respondents_sv = {
-        sv.casefold(): keys
-        for sv, keys in datasets.load_emd_respondents().items()}
-    return by_name, emd["appnos"], respondents_sv
+    swedish = datasets.load_emd_respondents()
+    # a Swedish text also cites the English title ("Allan v. the United Kingdom")
+    respondents = {spelling: [key] for keys in swedish.values() for key in keys
+                      for spelling in (key, "the " + key)}
+    respondents.update((sv.casefold(), keys) for sv, keys in swedish.items())
+    return by_name, emd["appnos"], respondents
 
 
 def pick(candidates, near_date, *, judgment_key, exclude=None):
@@ -123,7 +135,7 @@ def _is_year_pair(no):
 
 def _appno_refs(text, base, by_no):
     out = []
-    for m in RE_APPNO_LIST.finditer(text):
+    for m in (*RE_APPNO_LIST.finditer(text), *RE_APPNO_ENG.finditer(text)):
         for no in RE_APPNO.finditer(m.group(1)):
             if _is_year_pair(no.group(0)):
                 continue
@@ -137,7 +149,7 @@ def _appno_refs(text, base, by_no):
     return out
 
 
-def _name_refs(text, base, by_name, respondents_sv):
+def _name_refs(text, base, by_name, by_no, respondents):
     out, consumed = [], 0
     for m in RE_MOT.finditer(text):
         if m.start() < consumed:
@@ -146,12 +158,12 @@ def _name_refs(text, base, by_name, respondents_sv):
         # spells (its own casing; citations write "Förenade kungariket")
         after = text[m.end():m.end() + RESPONDENT_WINDOW]
         resp = next((cut for cut in range(len(after), 0, -1)
-                     if after[:cut].casefold() in respondents_sv
+                     if after[:cut].casefold() in respondents
                      and (cut == len(after) or not after[cut].isalnum())),
                     None)
         if resp is None:
             continue
-        resp_keys = respondents_sv[after[:resp].casefold()]
+        resp_keys = respondents[after[:resp].casefold()]
         serial = RE_SERIAL_AFTER.match(text, m.end() + resp)
         # applicant: the longest word-boundary suffix before " mot " that,
         # with this respondent, is a held case
@@ -174,8 +186,15 @@ def _name_refs(text, base, by_name, respondents_sv):
         end = serial.end() if serial else m.end() + resp
         while not text[end - 1].isalnum():
             end -= 1
-        picked = pick(by_name[key], _near_date(text, m.start(), end),
-                      judgment_key="j")
+        picked = None
+        if (no := RE_APPNO_AFTER_NAME.match(text, end)) and (picked := pick(
+                by_no.get(no.group(1), ()), _near_date(text, m.start(), no.end()),
+                judgment_key="j")):
+            # name and number are one citation, and the number is the stronger
+            # identity
+            end = no.end()
+        picked = picked or pick(by_name[key], _near_date(text, m.start(), end),
+                                judgment_key="j")
         if picked is None:
             continue
         start = max(0, m.start() - APPLICANT_WINDOW) + cut
@@ -186,16 +205,56 @@ def _name_refs(text, base, by_name, respondents_sv):
     return out
 
 
+@functools.cache
+def _points():
+    """The paragraphs cited after a judgment: directly (", p. 55") or, with the
+    section sign, past its date and report series (", 28 November 2013, § 25",
+    ", ECHR 2007-III, §§ 43-48"). The words between hold no other case and no
+    statute reference: a section sign after a number ("5 §") is Swedish law."""
+    return re.compile(
+        r"\)?(?:,?\s?\(?(?:pp?\.|punkt(?:en|erna)?|§§?)\s?"
+        r"|(?:(?!\sv\.?\s|\smot\s|\bkap\b|\.\s[A-ZÅÄÖ])[^;()§\n]){0,70}?"
+        r"(?<!\d)\s§§?\s?)" + lagrum.CASE_POINTS)
+
+
+def _join(text, spans):
+    """`spans` with the numbers of joined applications as one: "nos. 15809/02
+    and 25624/02" names a single judgment."""
+    out = []
+    for start, end, uri in spans:
+        if out and out[-1][2] == uri and RE_JOINED.fullmatch(text, out[-1][1], start):
+            start = out.pop()[0]
+        out.append((start, end, uri))
+    return out
+
+
+def _with_points(text, spans):
+    """`spans` with the paragraphs cited after each ("#P44")."""
+    out = []
+    for i, (start, end, uri) in enumerate(spans):
+        points = _points().match(text, end)
+        if points and (i + 1 == len(spans) or points.end() <= spans[i + 1][0]):
+            out += lagrum.point_spans(uri, start, points)
+        else:
+            out.append((start, end, uri))
+    return out
+
+
 def spans(text, base="https://lagen.nu/"):
-    """Every resolvable ECHR citation in `text` as (start, end, uri),
-    application numbers first -- the number is the stronger identity, so a
-    name span overlapping one yields to it (the caller merges with its
-    grammar refs the same way, via lagrum.yield_overlaps)."""
-    by_name, by_no, respondents_sv = _index()
+    """Every resolvable ECHR citation in `text` as (start, end, uri), a name
+    and the application number after it as one. Any other name span that
+    overlaps a number yields to it: the number is the stronger identity (the
+    caller merges with its grammar refs the same way, via
+    lagrum.yield_overlaps)."""
+    by_name, by_no, respondents = _index()
+    named = _name_refs(text, base, by_name, by_no, respondents)
     numbered = _appno_refs(text, base, by_no)
-    named = [s for s in _name_refs(text, base, by_name, respondents_sv)
+    # a name span that already holds its number stands for both
+    numbered = [n for n in numbered
+                if not any(s <= n[0] and n[1] <= e for s, e, _ in named)]
+    named = [s for s in named
              if not any(s[0] < e and n_s < s[1] for n_s, e, _ in numbered)]
-    return sorted(numbered + named)
+    return _with_points(text, _join(text, sorted(numbered + named)))
 
 
 def refs(text, base, predicate, orig):

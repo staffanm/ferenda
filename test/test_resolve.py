@@ -319,6 +319,16 @@ def test_dv_unknown_nickname_does_not_resolve():
     assert resolve.resolve_dv("Inget riktigt rättsfall") is None
 
 
+def test_case_name_in_quotes_with_a_paragraph():
+    # GitHub #111: the way a court writes it
+    uri = "https://lagen.nu/dom/nja/2018s574"
+    assert resolve.resolve_dv("”Brevinkastet”") == uri
+    for q in ("”Brevinkastet” p. 37", "Brevinkastet p. 37", "NJA 2018 s. 574 p. 37"):
+        assert resolve.resolve(q) == [{"uri": uri + "#P37", "source": "dv"}]
+    # a page range is still no citation, with a paragraph or without
+    assert resolve.resolve("NJA 2018 s. 574-576 p. 37") == []
+
+
 # --- the unified entry point -----------------------------------------------
 
 def test_resolve_dispatches_and_tags_source():
