@@ -1296,10 +1296,13 @@ def link_named_cases(refs, text, orig, predicate):
     '"Smitningen" NJA 2018 s. 394 p. 9' is one link. A quoted name followed by a
     paragraph (”Brevinkastet” p. 37) is a citation of its own. A quoted name with
     neither stays text: "Mein Kampf" and ”Gårdsstödet” are names on the list and
-    ordinary words too."""
+    ordinary words too.
+
+    The citation wins over a link inside the name: ”Gåvovillkoret om
+    samäganderättslagen” NJA 2017 s. 289 cites the case, not the law."""
     names = _named_cases()
     by_start = {r.start: i for i, r in enumerate(refs)}
-    refs, added = list(refs), []
+    named, added = [], []
     for m in RE_QUOTED_NAME.finditer(text):
         uri = names.get(normalize_space(m["name"]).lower())
         if uri is None:
@@ -1308,11 +1311,11 @@ def link_named_cases(refs, text, orig, predicate):
         gap = RE_CASE_AFTER_NAME.match(text, m.end())
         i = by_start.get(gap.end()) if gap else None
         if i is not None and refs[i].uri.partition("#")[0] == uri:
-            refs[i] = replace(refs[i], start=start,
-                              text=orig[start:refs[i].end])
+            named.append(replace(refs[i], start=start,
+                                 text=orig[start:refs[i].end]))
         elif points := RE_CASE_POINTS.match(text, m.end()):
             added += point_spans(uri, start, points)
-    return merge_refs(refs, spans_as_refs(added, orig, predicate))
+    return merge_refs(named, refs, spans_as_refs(added, orig, predicate))
 
 
 @functools.cache

@@ -202,6 +202,11 @@ def test_case_citation_carries_its_name_and_paragraphs():
         ("HFD 2013 ref. 66 punkt 3", "hfd/2013:66#P3")]
     # the name of another case is not this citation's
     assert _case_refs('"Smitningen" NJA 2013 s. 502') == [("NJA 2013 s. 502", "nja/2013s502")]
+    # a law named inside the case name is not a citation of its own
+    assert _case_refs("”Gåvovillkoret om samäganderättslagen” NJA 2017 s. 289 p. 9") == [
+        ("”Gåvovillkoret om samäganderättslagen” NJA 2017 s. 289 p. 9", "nja/2017s289#P9")]
+    assert _case_refs("NJA 2017 s. 289 (”Gåvovillkoret om samäganderättslagen”) p. 9") == [
+        ("NJA 2017 s. 289 (”Gåvovillkoret om samäganderättslagen”) p. 9", "nja/2017s289#P9")]
     # a name with neither referat nor paragraph can be an ordinary word
     assert _case_refs("boken ”Mein Kampf” och ”Brevinkastet”") == []
     # a statute reference after the paragraph is not a paragraph
