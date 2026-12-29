@@ -31,25 +31,30 @@ def test_afs_footer_does_not_join_the_last_definition_cell():
         "arbetsplatsens gemenskap.")
 
 
-def test_afs_running_header_is_removed_for_an_appendix_too():
+def test_an_appendix_label_stays_once_and_is_removed_where_it_repeats():
+    # AFS repeats "Bilaga 1" as a running header; TFS 2019:6 prints the
+    # appendix's only heading in that same place, on its first page
     lines = _pages()[0][1]
     lines[1].text = "Bilaga 1"
-    cleaned = fp._page_body_lines(lines, "AFS 2023:2", 10)
-    assert lines[1] not in cleaned
+    met = set()
+    assert lines[1] in fp._page_body_lines(lines, "AFS 2023:2", 10, met)
+    assert lines[1] not in fp._page_body_lines(lines, "AFS 2023:2", 11, met)
+    lines[1].text = "Bilaga 2"
+    assert lines[1] in fp._page_body_lines(lines, "AFS 2023:2", 12, met)
 
 
 def test_a_chapter_label_without_a_running_identifier_stays():
     lines = _pages()[0][1][1:]
-    assert lines[0] in fp._page_body_lines(lines, "AFS 2023:2", 10)
+    assert lines[0] in fp._page_body_lines(lines, "AFS 2023:2", 10, set())
 
 
 def test_a_distant_chapter_heading_below_the_identifier_stays():
     lines = _pages()[0][1]
     lines[1].top = lines[0].top + 100
-    assert lines[1] in fp._page_body_lines(lines, "AFS 2023:2", 10)
+    assert lines[1] in fp._page_body_lines(lines, "AFS 2023:2", 10, set())
 
 
 def test_a_number_in_the_body_is_not_a_detached_page_footer():
     lines = _pages()[1][1]
     lines[-1].top = lines[-2].bottom + lines[-1].size
-    assert lines[-1] in fp._page_body_lines(lines, "AFS 2023:2", 11)
+    assert lines[-1] in fp._page_body_lines(lines, "AFS 2023:2", 11, set())

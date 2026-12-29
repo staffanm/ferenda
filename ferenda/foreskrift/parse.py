@@ -902,13 +902,17 @@ def _ingress_start(blocks, body_start):
     return body_start
 
 
-def _page_body_lines(lines, identifier, pageno):
+def _page_body_lines(lines, identifier, pageno, appendices):
     """Remove the separate chapter header and footer before reading tables.
 
     AFS sets ``Kapitel N`` or ``Bilaga N`` immediately below its own running
     identifier. Both lines use the same small type. A footer outside the body
     can otherwise join the last definition cell before ``page_paragraphs``
     gets a chance to remove it.
+
+    The first ``Bilaga N`` stays: other agencies print the appendix's own
+    heading in that place, on its first page (TFS 2019:6). `appendices` holds
+    the labels met on earlier pages, and the label met here is added to it.
     """
     if len(lines) >= 2:
         head, label = lines[:2]
@@ -916,7 +920,10 @@ def _page_body_lines(lines, identifier, pageno):
                 and re.fullmatch(r"(?:Kapitel|Bilaga)\s+\d+[a-z]?", label.text.strip())
                 and head.size and label.size == head.size
                 and 0 < label.top - head.top <= 2 * head.size):
-            lines = [head, *lines[2:]]
+            name = label.text.strip()
+            if name.startswith("Kapitel") or name in appendices:
+                lines = [head, *lines[2:]]
+            appendices.add(name)
     if len(lines) >= 2:
         previous, footer = lines[-2:]
         if (is_page_number(footer.text, pageno)
@@ -937,10 +944,11 @@ def parse_body(pages, identifier):
     lost once the lines are folded into paragraphs: the notes under a page's
     footnote rule, the two-column ordförklaringar table, and (after the reflow)
     the bullet lists and allmänna råd the reflow glues into one stycke."""
-    blocks, notes = [], []
+    blocks, notes, appendices = [], [], set()
     for pageno, lines in pages:
-        body_lines, page_notes = ruled_footnotes(_page_body_lines(lines, identifier, pageno))
+        body_lines, page_notes = ruled_footnotes(lines)
         notes += page_notes
+        body_lines = _page_body_lines(body_lines, identifier, pageno, appendices)
         for kind, th_or_lines, rows in tabell.split_two_column(body_lines):
             if kind == "tabell":
                 blocks.append(Block("tabell", "", pageno, rows=list(rows),
